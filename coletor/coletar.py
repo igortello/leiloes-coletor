@@ -235,6 +235,11 @@ def ler_lista_arquivo(uf):
     DIAG["lista_" + uf] = {"arquivo": caminho, "bytes": len(data), "inicio": data[:200].decode("latin-1", "ignore")}
     if b"Radware" in data[:3000] or b"<html" in data[:500].lower():
         raise RuntimeError(f"o arquivo da lista de {uf} não é a lista da Caixa (parece uma página do site)")
+    # o portal envia a lista convertida para UTF-8; ler_lista espera Latin-1 (formato original da Caixa)
+    try:
+        data = data.decode("utf-8-sig").encode("latin-1", "replace")
+    except UnicodeDecodeError:
+        pass
     return data
 
 
