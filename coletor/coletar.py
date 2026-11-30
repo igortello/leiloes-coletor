@@ -1,4 +1,4 @@
-"""Coletor do Portal de Leilões — imóveis Caixa, Santander/Inter na SOLD e Santander/Inter na Frazão (SP/RJ).
+"""Coletor do Portal de Leilões — imóveis Caixa, Santander/Inter na SOLD e Santander/Inter na Frazão (SP/RJ; Caixa também MG, só Belo Horizonte).
 
 Baixa as listas oficiais da Caixa, aplica os critérios do portal, abre o
 anúncio de cada candidato e grava saida/resultado.json.
@@ -216,7 +216,7 @@ FALHAS = []
 FONTES = {f.strip().lower() for f in os.environ.get("FONTES", "caixa").split(",") if f.strip()}
 FONTES_RES = {}
 # Modo listas: as listas da Caixa (CSV) foram baixadas pelo usuário e enviadas pelo portal.
-# LISTAS_DIR aponta para a pasta com Lista_imoveis_SP.csv e Lista_imoveis_RJ.csv; nada é aberto no site da Caixa.
+# LISTAS_DIR aponta para a pasta com Lista_imoveis_<UF>.csv (SP, RJ e, se houver cidades de MG nos critérios, MG); nada é aberto no site da Caixa.
 LISTAS_DIR = os.environ.get("LISTAS_DIR", "").strip()
 
 
@@ -363,7 +363,10 @@ def main():
     t0 = time.time()
     crit = json.loads(os.environ.get("CRITERIOS") or open("criterios.json", encoding="utf-8").read())
     lmin, lmax = crit.get("lance_min", 0), crit.get("lance_max", 10**12)
-    cidades = {"SP": {norm(c) for c in crit.get("cidades_sp", [])}, "RJ": {norm(c) for c in crit.get("cidades_rj", [])}}
+    # cidades por UF: cidades_sp, cidades_rj e, desde 30/11/2026, cidades_mg (só BELO HORIZONTE). Só lê a lista das UFs com cidades.
+    cidades = {k[len("cidades_"):].upper(): {norm(c) for c in (v or [])} for k, v in crit.items() if k.startswith("cidades_") and len(k) == 10}
+    cidades = {uf: cs for uf, cs in cidades.items() if cs}
+    ufs = [uf for uf in ("SP", "RJ", "MG") if uf in cidades] + sorted(uf for uf in cidades if uf not in ("SP", "RJ", "MG"))
     hoje = datetime.now(BRT).date()
     os.makedirs("saida", exist_ok=True)
     cont = {"na_lista": 0, "candidatos": 0, "sem_financiamento_lista": 0, "reaproveitados": 0, "anuncios_ok": 0, "falhas": 0, "nao_lidos_por_tempo": 0,
@@ -375,9 +378,11 @@ def main():
     cont["nao_lidos_por_tempo"] = 0
     if "caixa" in FONTES:
         with (SemNavegador() if LISTAS_DIR else Navegador()) as nav:
-            for uf in ("SP", "RJ"):
+            cont["na_lista_por_uf"] = {}
+            for uf in ufs:
                 linhas = ler_lista(ler_lista_arquivo(uf) if LISTAS_DIR else nav.baixar_lista(uf))
                 cont["na_lista"] += len(linhas)
+                cont["na_lista_por_uf"][uf] = len(linhas)
                 for l in linhas:
                     if norm(l["cidade"]) not in cidades[uf]:
                         continue
