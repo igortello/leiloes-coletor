@@ -1,0 +1,35 @@
+name: Diagnóstico de acesso à Caixa
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  testar:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar navegador
+        run: pip install playwright==1.47.0 && python -m playwright install --with-deps chromium
+      - name: Testar
+        env:
+          NOME: ${{ matrix.os }}
+        run: python coletor/diagnostico.py
+      - name: Publicar no ramo "diagnostico"
+        if: always()
+        shell: bash
+        run: |
+          for i in 1 2 3 4 5; do
+            rm -rf /tmp/d && git clone -q --depth 1 --branch diagnostico "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/d 2>/dev/null || (mkdir -p /tmp/d && git -C /tmp/d init -q -b diagnostico)
+            mkdir -p /tmp/d/${{ github.run_id }} && cp diag/*.json /tmp/d/${{ github.run_id }}/ 2>/dev/null || true
+            cd /tmp/d && git add -A && git -c user.name=coletor -c user.email=coletor@users.noreply.github.com commit -q -m "diag ${{ matrix.os }}" || exit 0
+            git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:diagnostico && exit 0
+            cd - >/dev/null; sleep $((RANDOM % 10 + 3))
+          done
