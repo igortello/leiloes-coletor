@@ -270,7 +270,7 @@ def construir_bh(meses: int):
     DIAG["bh"]["consolidados"] = [c[0] for c in consolidados]
     recentes = sorted({p: (p, n, u) for p, n, u in recursos if p[0] * 12 + p[1] >= ini_ord}.values())
     DIAG["bh"]["lidos"] = [f"{p[0]}-{p[1]:02d}" for p, _, _ in recentes]
-    linhas, cont = [], {"lidas": 0, "aptos_casas": 0}
+    linhas, cont, vistos = [], {"lidas": 0, "aptos_casas": 0}, set()
     for (ano, mes), nome, url in recentes:
         try:
             rows = _ler_csv_bytes(_get(url).content)
@@ -299,9 +299,16 @@ def construir_bh(meses: int):
                 continue
             end = _campo(row, "ENDERECO COMPLETO", "ENDERECO") or ""
             logr, numero, compl = separar_endereco(end)
-            d = data_iso(_campo(row, "DATA QUITACAO", "DATA INCLUSAO")) or f"{ano}-{mes:02d}-01"
-            if d[:7] < f"{ano - 2}-01":   # data fora do período do arquivo: usa o mês do arquivo
-                d = f"{ano}-{mes:02d}-01"
+            compl = (compl or "").split(" - ")[0].strip() or None
+            d = data_iso(_campo(row, "DATA QUITACAO", "DATA INCLUSAO"))
+            if not d or d[:7] > f"{ano + 1}-12":
+                continue
+            # alguns recursos mensais trazem também o histórico: as linhas repetidas saem na deduplicação
+            chave = (end, d, valor, area)
+            if chave in vistos:
+                cont["duplicadas"] = cont.get("duplicadas", 0) + 1
+                continue
+            vistos.add(chave)
             linhas.append({"data": d, "logradouro": norm_logr(logr), "numero": (numero or "").lstrip("0") or None,
                            "complemento": compl, "unidade": norm_unidade(compl), "bairro": norm(_campo(row, "BAIRRO")),
                            "area": round(area, 2), "valor": round(valor, 2), "tipo": tipo,
@@ -434,7 +441,7 @@ def indice_temporal(linhas, tipo="apartamento"):
             med[m] = statistics.median(jan)
     if not med or ult not in med:
         return {}, ult
-    return {m: med[ult] / v for m, v in med.items()}, ult
+    return {m: min(1.35, max(0.8, med[ult] / v)) for m, v in med.items()}, ult
 
 
 def _aparar(vals):
@@ -580,7 +587,7 @@ def cmd_comparaveis(a):
 
 
 FONTES_TXT = {"sp": "Prefeitura de São Paulo — Secretaria da Fazenda, guias de ITBI pagas",
-              "bh": "Prefeitura de Belo Horizonte — dados abertos, relatórios de ITBI (valor = base de cálculo: o maior entre o declarado e a avaliação da prefeitura)",
+              "bh": "Prefeitura de Belo Horizonte — dados abertos, relatórios de ITBI (valor declarado quando publicado; senão a base de cálculo, que é o maior entre o declarado e a avaliação da prefeitura)",
               "rj": "Prefeitura do Rio de Janeiro — Secretaria de Fazenda, transações de ITBI (planilhas enviadas pelo usuário)"}
 
 
