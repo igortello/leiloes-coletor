@@ -369,13 +369,13 @@ def construir_rj(pasta: str, meses: int):
                  "uso": col("DESCRICAO", "UTILIZACAO", "USO", evitar=("TIPOLOGIA", "ID ")),
                  "parte": col("PARTE", "PERCENT", "PROPORC", "TRANSFERID"),
                  "valor": col("VL DECLARADO", "VALOR DECLARADO", "VALOR TRANSACOES", "VALOR TRANS", "VALOR", evitar=("M2", "M 2", "METRO")),
-                 "area": col("AREA"), "natureza": col("NATUREZA")}
+                 "valor2": col("VALOR TRANSACOES", "VALOR TRANS"), "area": col("AREA"), "natureza": col("NATUREZA")}
             info[f"{nome}:{aba}"] = {"cabecalho": [str(x) for x in raw.iloc[cab_i].tolist()], "colunas_usadas": {k: (cab[v] if v is not None else None) for k, v in j.items()}, "linhas": int(len(raw) - cab_i - 1)}
             g = lambda row, k: (_dec(row[j[k]]) if j[k] is not None and j[k] < len(row) else None)
             n_ok = 0
             for row in raw.iloc[cab_i + 1:].itertuples(index=False):
                 row = list(row)
-                valor, area = num_br(g(row, "valor")), num_br(g(row, "area"))
+                valor, area = num_br(g(row, "valor")) or num_br(g(row, "valor2")), num_br(g(row, "area"))
                 if not valor or valor < 30000 or not area or area < 10:
                     continue
                 parte = num_br(g(row, "parte"))
@@ -581,6 +581,10 @@ def cmd_comparaveis(a):
                   "area_anuncio": im.get("area_anuncio"), "endereco_busca": f"{im['logradouro'].title()}, {im['numero'] or 's/n'} — {im['bairro'].title()}",
                   "correcao": "R$/m² corrigido pela mediana móvel de 6 meses da cidade (apartamentos) até " + (f"{ult // 12}-{ult % 12 + 1:02d}" if ult else "?")})
         saida[iid] = r
+    chaves = ("disponivel", "motivo", "fonte", "base_ate", "calculado_em", "nivel", "n", "mediana_m2", "p25_m2", "p75_m2",
+              "venda_base", "venda_pessimista", "venda_otimista", "area_ref", "area_usada", "area_estimada", "area_anuncio",
+              "endereco_busca", "correcao", "niveis", "amostra", "mesma_unidade")
+    saida = {k: {c: v.get(c) for c in chaves} for k, v in saida.items()}
     json.dump(saida, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     ok = sum(1 for v in saida.values() if v.get("disponivel"))
     print(f"{len(saida)} imóveis; {ok} com comparáveis ITBI", flush=True)
