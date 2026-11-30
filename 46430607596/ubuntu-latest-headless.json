@@ -1,0 +1,166 @@
+{
+ "nome": "ubuntu-latest-headless",
+ "inicio": "2026-11-30T13:40:16Z",
+ "variantes": [
+  {
+   "variante": "headless antigo (atual)",
+   "testes": [
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10074,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:17 venda-imoveis.caixa.gov.br/ Your IP 52.242.217.85 Request ID a7445f808bdb8f2d32ee1096bb4f80bb Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10126,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:19 venda-imoveis.caixa.gov.br/sistema/download-lista.asp Your IP 52.242.217.85 Request ID a091d0075cb9836195bc8ab37b38a5d8 Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "fetch CSV",
+     "erro": "TypeError: Failed to fetch"
+    },
+    {
+     "url": "detalhe",
+     "status": 403,
+     "tem_financiamento": false,
+     "titulo": "Azion - Default error page",
+     "bytes": 10174,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:21 venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=8787718474280 Your IP 52.242.217.85 Request ID 09690a100653a5d9eba6bf7dc783964d Status Code 403 Edge Location IAD"
+    }
+   ],
+   "versao": "129.0.6668.29",
+   "headers_enviados": {
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.29 Safari/537.36",
+    "sec-ch-ua": "\"HeadlessChrome\";v=\"129\", \"Not=A?Brand\";v=\"8\", \"Chromium\";v=\"129\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Windows\""
+   }
+  },
+  {
+   "variante": "headless antigo + sec-ch-ua",
+   "testes": [
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10074,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:24 venda-imoveis.caixa.gov.br/ Your IP 52.242.217.85 Request ID 96d6a5f7abf22c8bdc88cd1af95c3136 Status Code 403 Edge Location EWR"
+    },
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10126,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:26 venda-imoveis.caixa.gov.br/sistema/download-lista.asp Your IP 52.242.217.85 Request ID 64bbfd4a36f502ba4513e5a025404c3a Status Code 403 Edge Location EWR"
+    },
+    {
+     "url": "fetch CSV",
+     "erro": "TypeError: Failed to fetch"
+    },
+    {
+     "url": "detalhe",
+     "status": 403,
+     "tem_financiamento": false,
+     "titulo": "Azion - Default error page",
+     "bytes": 10174,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:28 venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=8787718474280 Your IP 52.242.217.85 Request ID 5bf40c44f40de2cbe891b1e76ba1402f Status Code 403 Edge Location EWR"
+    }
+   ],
+   "versao": "129.0.6668.29",
+   "headers_enviados": {
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.29 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"129\", \"Google Chrome\";v=\"129\", \"Not?A_Brand\";v=\"99\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Windows\""
+   }
+  },
+  {
+   "variante": "headless novo",
+   "testes": [
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10074,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:32 venda-imoveis.caixa.gov.br/ Your IP 52.242.217.85 Request ID bf18bce97db04e12d921af64f912e589 Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10126,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:34 venda-imoveis.caixa.gov.br/sistema/download-lista.asp Your IP 52.242.217.85 Request ID 85033a930e770ce2710d2f8a09129b2e Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "fetch CSV",
+     "erro": "TypeError: Failed to fetch"
+    },
+    {
+     "url": "detalhe",
+     "status": 403,
+     "tem_financiamento": false,
+     "titulo": "Azion - Default error page",
+     "bytes": 10174,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:40:36 venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=8787718474280 Your IP 52.242.217.85 Request ID cbea1e0237310742695ae21cc87a0595 Status Code 403 Edge Location IAD"
+    }
+   ],
+   "versao": "129.0.6668.29",
+   "headers_enviados": {
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.29 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"129\", \"Not=A?Brand\";v=\"8\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Windows\""
+   }
+  },
+  {
+   "variante": "headless novo UA padrão",
+   "testes": [
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/",
+     "status": 200,
+     "server": "Apache",
+     "titulo": "Radware Bot Manager CAPTCHA",
+     "bytes": 25063,
+     "texto": "Radware Bot Manager CAPTCHA Caixa Econômica Federal Precisamos fazer uma verificação de segurança para sua conta Toque no quadro abaixo para poder verificar que você não é robô. NÃƒO REMOVER Você chegou a esta página enquanto tentava acessar https://"
+    },
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+     "status": 200,
+     "server": "Apache",
+     "titulo": "Radware Bot Manager CAPTCHA",
+     "bytes": 25089,
+     "texto": "Radware Bot Manager CAPTCHA Caixa Econômica Federal Precisamos fazer uma verificação de segurança para sua conta Toque no quadro abaixo para poder verificar que você não é robô. NÃƒO REMOVER Você chegou a esta página enquanto tentava acessar https://"
+    },
+    {
+     "url": "fetch CSV",
+     "erro": "TypeError: Failed to fetch"
+    },
+    {
+     "url": "detalhe",
+     "status": 200,
+     "tem_financiamento": false,
+     "titulo": "Radware Bot Manager CAPTCHA",
+     "bytes": 25113,
+     "texto": "Radware Bot Manager CAPTCHA Caixa Econômica Federal Precisamos fazer uma verificação de segurança para sua conta Toque no quadro abaixo para poder verificar que você não é robô. NÃƒO REMOVER Você chegou a esta página enquanto tentava acessar https://"
+    }
+   ],
+   "versao": "129.0.6668.29",
+   "headers_enviados": {
+    "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/129.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"129\", \"Not=A?Brand\";v=\"8\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Linux\""
+   }
+  }
+ ]
+}
