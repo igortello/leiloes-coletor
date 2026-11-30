@@ -47,7 +47,8 @@ def norm(s) -> str:
 TIPOS_LOGR = {"R", "RUA", "AV", "AVENIDA", "AL", "ALAMEDA", "TV", "TRAV", "TRAVESSA", "PC", "PCA", "PRACA", "PRC",
               "EST", "ESTR", "ESTRADA", "ROD", "RODOVIA", "LGO", "LARGO", "VL", "VILA", "PQ", "PARQUE", "VD", "VIADUTO",
               "PS", "PSG", "PASSAGEM", "BC", "BECO", "LD", "LADEIRA", "VIA", "PRAIA", "PR", "CAM", "CAMINHO", "SERV",
-              "SERVIDAO", "ACESSO", "AC", "PROL", "PROLONGAMENTO", "ESC", "ESCADARIA", "JD", "LOT", "CONJ", "QD"}
+              "SERVIDAO", "ACESSO", "AC", "PROL", "PROLONGAMENTO", "ESC", "ESCADARIA", "JD", "LOT", "CONJ", "QD",
+              "AVN", "AVE", "ETR", "TRV", "PRC", "RUA", "ALM", "LRG", "PCA", "VIL", "BCO", "LAD", "CMP", "TUN", "VLA"}
 TITULOS = {"DR": "DOUTOR", "DRA": "DOUTORA", "PROF": "PROFESSOR", "PROFA": "PROFESSORA", "ENG": "ENGENHEIRO",
            "GAL": "GENERAL", "GEN": "GENERAL", "CEL": "CORONEL", "CAP": "CAPITAO", "TEN": "TENENTE", "MAL": "MARECHAL",
            "ALM": "ALMIRANTE", "BRIG": "BRIGADEIRO", "STA": "SANTA", "STO": "SANTO", "S": "SAO", "N": "NOSSA",
@@ -279,19 +280,25 @@ def construir_bh(meses: int):
         cont["lidas"] += len(rows)
         for row in rows:
             ocup = norm(_campo(row, "DESCRICAO TIPO OCUPACAO", "DESCRI"))
-            tipo = "apartamento" if "APART" in ocup else "casa" if ("CASA" in ocup or "RESID" in ocup) else None
-            DIAG["bh"].setdefault("ocupacoes", {}).setdefault(ocup[:40], 0)
-            DIAG["bh"]["ocupacoes"][ocup[:40]] += 1
+            tc = norm(_campo(row, "TIPO CONSTRUTIVO"))
+            DIAG["bh"].setdefault("tipos_construtivos", {}).setdefault(tc[:20], 0)
+            DIAG["bh"]["tipos_construtivos"][tc[:20]] += 1
+            if ocup and "NAO" in ocup:
+                continue
+            tipo = "apartamento" if tc.startswith("AP") else "casa" if tc in ("CA", "CS", "CASA") else None
             if not tipo:
                 continue
             fr = num_br(_campo(row, "FRACAO IDEAL ADQUIRIDA"))
             area = num_br(_campo(row, "AREA CONSTRUIDA ADQUIRIDA"))
             valor = num_br(_campo(row, "VALOR DECLARADO")) or num_br(_campo(row, "VALOR BASE CALCULO"))
+            DIAG["bh"]["valor_usado"] = "declarado" if _campo(row, "VALOR DECLARADO") else "base de cálculo"
             if not area or area < 10 or not valor or valor < 30000:
                 continue
             end = _campo(row, "ENDERECO COMPLETO", "ENDERECO") or ""
             logr, numero, compl = separar_endereco(end)
             d = data_iso(_campo(row, "DATA QUITACAO", "DATA INCLUSAO")) or f"{ano}-{mes:02d}-01"
+            if d[:7] < f"{ano - 2}-01":   # data fora do período do arquivo: usa o mês do arquivo
+                d = f"{ano}-{mes:02d}-01"
             linhas.append({"data": d, "logradouro": norm_logr(logr), "numero": (numero or "").lstrip("0") or None,
                            "complemento": compl, "unidade": norm_unidade(compl), "bairro": norm(_campo(row, "BAIRRO")),
                            "area": round(area, 2), "valor": round(valor, 2), "tipo": tipo,
@@ -306,6 +313,13 @@ def construir_bh(meses: int):
 
 # ── Rio de Janeiro (arquivos enviados pelo usuário) ──────────────────────────
 
+ESC_XLSX = re.compile(r"_x([0-9A-Fa-f]{4})_")
+
+
+def _dec(v):
+    return ESC_XLSX.sub(lambda m: chr(int(m.group(1), 16)), v) if isinstance(v, str) else v
+
+
 def construir_rj(pasta: str, meses: int):
     """Lê as planilhas de ITBI do Rio (xlsx/csv) baixadas no navegador. Cabeçalhos por aproximação."""
     import pandas as pd
@@ -317,15 +331,17 @@ def construir_rj(pasta: str, meses: int):
         if nome.lower().endswith((".xlsx", ".xls")):
             folhas = pd.read_excel(cam, sheet_name=None, header=None, dtype=object)
         elif nome.lower().endswith(".csv"):
-            folhas = {"csv": pd.DataFrame(_ler_csv_bytes(open(cam, "rb").read()))}
-            folhas["csv"] = pd.concat([pd.DataFrame([folhas["csv"].columns]), folhas["csv"].T.reset_index(drop=True).T], ignore_index=True) if len(folhas["csv"]) else folhas["csv"]
+            b = open(cam, "rb").read()
+            txt = b.decode("utf-8-sig", "replace")
+            sep = max([";", ",", "\t"], key=txt[:5000].count)
+            folhas = {"csv": pd.read_csv(io.StringIO(txt), sep=sep, header=None, dtype=object, keep_default_na=False)}
         else:
             continue
         for aba, raw in folhas.items():
             cab_i = None
             for i in range(min(20, len(raw))):
                 cels = [norm(x) for x in raw.iloc[i].tolist()]
-                if any("LOGRADOURO" in c or c == "RUA" for c in cels) and any("VALOR" in c for c in cels):
+                if any("LOGRADOURO" in c or c == "RUA" for c in cels) and any("VALOR" in c or c.startswith("VL ") for c in cels):
                     cab_i = i; break
             if cab_i is None:
                 info[f"{nome}:{aba}"] = "sem cabeçalho reconhecível"
@@ -338,12 +354,14 @@ def construir_rj(pasta: str, meses: int):
                         return j
                 return None
             j = {"ano": col("ANO", evitar=("CONSTR",)), "mes": col("MES"), "data": col("DATA"),
-                 "bairro": col("BAIRRO"), "logr": col("LOGRADOURO", "RUA"), "num": col("NUMERO", "NUM"),
-                 "compl": col("COMPLEMENTO", "COMPL"), "tipol": col("TIPOLOGIA", "TIPO"), "uso": col("USO", "UTILIZA"),
-                 "parte": col("PARTE", "PERCENT", "PROPORC", "TRANSFERID"), "valor": col("VALOR DECLARADO", "VALOR TRANS", "VALOR", evitar=("M2", "M 2", "METRO")),
+                 "bairro": col("BAIRRO", evitar=("CD ",)), "logr": col("LOGRADOURO", "RUA"), "num": col("NUMERO", "NUM"),
+                 "compl": col("COMPLEMENTO", "COMPL"), "tipol": col("DS IMOVEL TIPOLOGIA", "TIPOLOGIA", evitar=("COD",)),
+                 "uso": col("DESCRICAO", "UTILIZACAO", "USO", evitar=("TIPOLOGIA", "ID ")),
+                 "parte": col("PARTE", "PERCENT", "PROPORC", "TRANSFERID"),
+                 "valor": col("VL DECLARADO", "VALOR DECLARADO", "VALOR TRANSACOES", "VALOR TRANS", "VALOR", evitar=("M2", "M 2", "METRO")),
                  "area": col("AREA"), "natureza": col("NATUREZA")}
             info[f"{nome}:{aba}"] = {"cabecalho": [str(x) for x in raw.iloc[cab_i].tolist()], "colunas_usadas": {k: (cab[v] if v is not None else None) for k, v in j.items()}, "linhas": int(len(raw) - cab_i - 1)}
-            g = lambda row, k: (row[j[k]] if j[k] is not None and j[k] < len(row) else None)
+            g = lambda row, k: (_dec(row[j[k]]) if j[k] is not None and j[k] < len(row) else None)
             n_ok = 0
             for row in raw.iloc[cab_i + 1:].itertuples(index=False):
                 row = list(row)
@@ -541,7 +559,7 @@ def cmd_comparaveis(a):
 
 
 FONTES_TXT = {"sp": "Prefeitura de São Paulo — Secretaria da Fazenda, guias de ITBI pagas",
-              "bh": "Prefeitura de Belo Horizonte — dados abertos, relatórios de ITBI",
+              "bh": "Prefeitura de Belo Horizonte — dados abertos, relatórios de ITBI (valor = base de cálculo: o maior entre o declarado e a avaliação da prefeitura)",
               "rj": "Prefeitura do Rio de Janeiro — Secretaria de Fazenda, transações de ITBI (planilhas enviadas pelo usuário)"}
 
 
@@ -563,6 +581,8 @@ def cmd_construir(a):
     erros = {}
     for ck in [c.strip() for c in a.cidades.split(",") if c.strip()]:
         try:
+            if ck == "rj" and not a.rj_dir:
+                raise RuntimeError("o Rio só entra pelas planilhas enviadas no portal (--rj-dir)")
             linhas = construir_sp(a.meses) if ck == "sp" else construir_bh(a.meses) if ck == "bh" else construir_rj(a.rj_dir, a.meses)
             if not linhas:
                 raise RuntimeError("nenhuma venda lida")

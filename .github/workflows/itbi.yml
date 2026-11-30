@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       cidades:
-        description: "Cidades a baixar (sp, bh). O Rio entra pelas planilhas enviadas no portal."
+        description: "Cidades a baixar (sp, bh). O Rio entra só pelas planilhas que o usuário baixa no navegador e envia pelo portal."
         required: false
         default: "sp,bh"
       meses:
@@ -34,14 +34,10 @@ jobs:
           if git ls-remote --exit-code --heads origin itbi >/dev/null; then
             git fetch --depth 1 origin itbi && git archive origin/itbi | tar -x -C base
           fi
+          rm -f base/sonda_rj.json
           ls -la base
       - name: Construir
         run: python coletor/itbi.py construir --cidades "${{ inputs.cidades || 'sp,bh' }}" --meses "${{ inputs.meses || '36' }}" --saida base
-      - name: Sonda do site da Fazenda do Rio (só o status, para saber se o download automático voltou a funcionar)
-        if: always()
-        run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" -m 30 -A "Mozilla/5.0" "https://fazenda.prefeitura.rio/itbi-valores-medios-por-m2-de-transacoes-imobiliarias-por-trecho-de-logradouro/" || echo erro)
-          echo "{\"rj_status\": \"$code\", \"em\": \"$(date -u +%FT%TZ)\"}" > base/sonda_rj.json; cat base/sonda_rj.json
       - name: Publicar no ramo "itbi"
         if: always()
         env:
