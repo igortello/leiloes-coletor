@@ -1,0 +1,36 @@
+name: Coordenadas das vendas (mapa)
+on:
+  workflow_dispatch:
+    inputs:
+      enderecos:
+        description: "Lista JSON de chaves cidade|logradouro|número (gerada por itbi.py comparaveis --pendentes)"
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: itbi
+  cancel-in-progress: false
+jobs:
+  geocodificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "requests>=2.28"
+      - name: Base atual (ramo itbi)
+        run: |
+          git fetch --depth 1 origin itbi:refs/remotes/origin/itbi
+          git clone -q --depth 1 --branch itbi "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" base
+      - name: Geocodificar (Nominatim, 1 consulta por segundo, com cache)
+        env:
+          ENDERECOS: ${{ inputs.enderecos }}
+        run: python coletor/itbi.py geocodificar --base base --pendentes "$ENDERECOS" --max 900
+      - name: Publicar geo.json no ramo itbi
+        run: |
+          cd base && git add geo.json
+          git diff --cached --quiet && exit 0
+          git -c user.name=coletor -c user.email=coletor@users.noreply.github.com commit -q -m "Coordenadas: execução ${{ github.run_id }}"
+          git push -q origin HEAD:itbi

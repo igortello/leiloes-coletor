@@ -418,6 +418,55 @@ def construir_rj(pasta: str, meses: int):
     return linhas
 
 
+# ── coordenadas (mapa da aba Mercado) ────────────────────────────────────────
+# Geocodificação no GitHub Actions (workflow geocodificar.yml) pelo Nominatim/OpenStreetMap, 1 consulta por segundo,
+# com cache em geo.json no ramo "itbi". Chave = cidade|logradouro normalizado|número.
+NOMES_CIDADE = {"sp": ("São Paulo", "SP"), "rj": ("Rio de Janeiro", "RJ"), "bh": ("Belo Horizonte", "MG")}
+
+
+def geo_chave(logr, numero, ck=None):
+    return f"{ck or ''}|{logr}|{(numero or '').lstrip('0')}"
+
+
+def cmd_geocodificar(a):
+    import requests, time
+    cam = os.path.join(a.base, "geo.json")
+    geo = json.load(open(cam, encoding="utf-8")) if os.path.exists(cam) else {}
+    pend = json.loads(open(a.pendentes, encoding="utf-8").read() if os.path.exists(a.pendentes) else a.pendentes)
+    h = {"User-Agent": "leiloes-coletor/1.0 (portal pessoal de analise de imoveis; github.com/igortello/leiloes-coletor)"}
+    n_ok = n = 0
+    for chave in pend[: a.max]:
+        if chave in geo:
+            continue
+        ck, logr, num = (chave.split("|") + ["", "", ""])[:3]
+        cid, uf = NOMES_CIDADE.get(ck, ("", ""))
+        q = {"street": f"{num} {logr}".strip(), "city": cid, "state": uf, "country": "Brasil", "format": "json", "limit": 1}
+        n += 1
+        try:
+            r = requests.get("https://nominatim.openstreetmap.org/search", params=q, headers=h, timeout=30)
+            js = r.json() if r.status_code == 200 else []
+            if not js and num:   # sem o número: ponto da rua
+                time.sleep(1.1)
+                r = requests.get("https://nominatim.openstreetmap.org/search", params={**q, "street": logr}, headers=h, timeout=30)
+                js = r.json() if r.status_code == 200 else []
+                prec = "rua"
+            else:
+                prec = "endereco"
+            geo[chave] = [round(float(js[0]["lat"]), 6), round(float(js[0]["lon"]), 6), prec] if js else None
+            n_ok += bool(js)
+        except Exception as e:  # noqa
+            print("falhou", chave, e, flush=True)
+        time.sleep(1.1)
+    json.dump(geo, open(cam, "w", encoding="utf-8"), ensure_ascii=False)
+    print(f"{n} consultas, {n_ok} encontradas; cache com {len(geo)} endereços", flush=True)
+
+
+def _dist_m(a, b):
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    d = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return round(6371000 * 2 * math.asin(math.sqrt(d)))
+
+
 # ── comparáveis ──────────────────────────────────────────────────────────────
 
 def _mes(d):
@@ -511,7 +560,7 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
             if r.get("vvr") and r["valor"] < VVR_MIN * r["vvr"]:
                 continue
             f = indice.get(_mes(r["data"]), 1.0)
-            cand.append({"data": r["data"][:7], "end": f"{r['logradouro'].title()}, {r['numero'] or 's/n'}",
+            cand.append({"data": r["data"][:7], "end": f"{r['logradouro'].title()}, {r['numero'] or 's/n'}", "gk": geo_chave(r["logradouro"], r["numero"]),
                          "compl": r.get("complemento") or None, "area": r["area"], "valor": r["valor"],
                          "m2": r["valor"] / r["area"] * f, "m2_bruto": r["valor"] / r["area"]})
         cand = _aparar(cand)
@@ -525,7 +574,7 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
         if escolhido is None and len(cand) >= minimo:
             escolhido = nivel
             cand.sort(key=lambda c: c["data"], reverse=True)
-            res["amostra"] = [{k: (round(v) if k in ("valor", "m2") else v) for k, v in c.items() if k != "m2_bruto"} for c in cand[:12]]
+            res["amostra"] = [{k: (round(v) if k in ("valor", "m2") else v) for k, v in c.items() if k != "m2_bruto"} for c in cand[:30]]
     if mesma:
         res["mesma_unidade"] = [{"data": r["data"][:7], "area": r["area"], "valor": round(r["valor"]), "compl": r.get("complemento"),
                                  "valor_corrigido": round(r["valor"] * indice.get(_mes(r["data"]), 1.0))} for r in sorted(mesma, key=lambda r: r["data"])][-3:]
@@ -567,6 +616,9 @@ def cmd_comparaveis(a):
     entrada = json.load(open(a.imoveis, encoding="utf-8"))
     imoveis = entrada.get("imoveis", entrada) if isinstance(entrada, dict) else entrada
     bases, saida = {}, {}
+    cam_geo = os.path.join(a.base, "geo.json")
+    geo = json.load(open(cam_geo, encoding="utf-8")) if os.path.exists(cam_geo) else {}
+    pendentes = []
     agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for it in imoveis:
         d = it.get("dados", it)
@@ -588,10 +640,25 @@ def cmd_comparaveis(a):
         r.update({"fonte": mc.get("fonte"), "base_ate": mc.get("ate"), "calculado_em": agora,
                   "area_anuncio": im.get("area_anuncio"), "endereco_busca": f"{im['logradouro'].title()}, {im['numero'] or 's/n'} — {im['bairro'].title()}",
                   "correcao": "R$/m² corrigido pela mediana móvel de 6 meses da cidade (apartamentos) até " + (f"{ult // 12}-{ult % 12 + 1:02d}" if ult else "?")})
+        # coordenadas do imóvel e das vendas da amostra (cache geo.json; o que faltar vai para a lista de pendentes)
+        gk = geo_chave(im["logradouro"], im["numero"], ck)
+        if gk not in geo: pendentes.append(gk)
+        r["geo"] = geo.get(gk)
+        for c in r.get("amostra") or []:
+            k = f"{ck}{c.pop('gk')}"
+            if k not in geo: pendentes.append(k)
+            c["geo"] = geo.get(k)
+            if r["geo"] and c["geo"]:
+                c["dist_m"] = _dist_m(r["geo"], c["geo"])
         saida[iid] = r
+    if a.pendentes:
+        vistos = []
+        [vistos.append(k) for k in pendentes if k not in vistos]
+        json.dump(vistos, open(a.pendentes, "w", encoding="utf-8"), ensure_ascii=False)
+        print(f"{len(vistos)} endereços sem coordenadas", flush=True)
     chaves = ("disponivel", "motivo", "fonte", "base_ate", "calculado_em", "nivel", "n", "mediana_m2", "p25_m2", "p75_m2",
               "venda_base", "venda_pessimista", "venda_otimista", "area_ref", "area_usada", "area_estimada", "area_anuncio",
-              "endereco_busca", "correcao", "niveis", "amostra", "mesma_unidade")
+              "endereco_busca", "correcao", "niveis", "amostra", "mesma_unidade", "geo")
     saida = {k: {c: v.get(c) for c in chaves} for k, v in saida.items()}
     json.dump(saida, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     ok = sum(1 for v in saida.values() if v.get("disponivel"))
@@ -651,12 +718,16 @@ def main():
     c.add_argument("--meses", type=int, default=36); c.add_argument("--rj-dir", default=None)
     r = s.add_parser("rj"); r.add_argument("--entrada", required=True); r.add_argument("--saida", default="base"); r.add_argument("--meses", type=int, default=36)
     k = s.add_parser("comparaveis"); k.add_argument("--base", default="base"); k.add_argument("--imoveis", required=True); k.add_argument("--saida", default="mercado.json")
+    k.add_argument("--pendentes", default=None, help="grava aqui a lista de endereços sem coordenadas")
+    g = s.add_parser("geocodificar"); g.add_argument("--base", default="base"); g.add_argument("--pendentes", required=True, help="arquivo ou JSON com a lista de chaves"); g.add_argument("--max", type=int, default=900)
     a = p.parse_args()
     if a.cmd == "construir":
         cmd_construir(a)
     elif a.cmd == "rj":
         a.cidades, a.rj_dir = "rj", a.entrada
         cmd_construir(a)
+    elif a.cmd == "geocodificar":
+        cmd_geocodificar(a)
     else:
         cmd_comparaveis(a)
 
