@@ -543,6 +543,7 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
         return {"disponivel": False, "motivo": "imóvel sem área no anúncio"}
     res = {"disponivel": False, "area_ref": area_ref, "area_usada": imovel.get("area_usada"), "area_estimada": bool(imovel.get("area_estimada")), "niveis": {}}
     escolhido = None
+    por_nivel = {}
     for nivel, minimo, janela, tol in NIVEIS:
         lim = (ult or 0) - janela
         cand = []
@@ -564,6 +565,7 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
                          "compl": r.get("complemento") or None, "area": r["area"], "valor": r["valor"],
                          "m2": r["valor"] / r["area"] * f, "m2_bruto": r["valor"] / r["area"]})
         cand = _aparar(cand)
+        por_nivel[nivel] = cand
         if not cand:
             res["niveis"][nivel] = {"n": 0, "mediana_m2": None, "p25_m2": None, "p75_m2": None, "janela_meses": janela, "tolerancia_area": tol}
             continue
@@ -575,6 +577,19 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
             escolhido = nivel
             cand.sort(key=lambda c: c["data"], reverse=True)
             res["amostra"] = [{k: (round(v) if k in ("valor", "m2") else v) for k, v in c.items() if k != "m2_bruto"} for c in cand[:30]]
+    # vizinhança para o mapa: vendas da rua e do bairro fora deste prédio (um ponto por endereço, os mais recentes)
+    viz, vistos = [], {f"{logr}|{num}"}
+    for nivel in ("rua", "bairro"):
+        for c in sorted(por_nivel.get(nivel) or [], key=lambda c: c["data"], reverse=True):
+            if c["gk"] in vistos:
+                continue
+            vistos.add(c["gk"])
+            viz.append({k: (round(v) if k in ("valor", "m2") else v) for k, v in c.items() if k != "m2_bruto"})
+            if len(viz) >= 20:
+                break
+        if len(viz) >= 20:
+            break
+    res["vizinhos"] = viz
     if mesma:
         res["mesma_unidade"] = [{"data": r["data"][:7], "area": r["area"], "valor": round(r["valor"]), "compl": r.get("complemento"),
                                  "valor_corrigido": round(r["valor"] * indice.get(_mes(r["data"]), 1.0))} for r in sorted(mesma, key=lambda r: r["data"])][-3:]
@@ -644,7 +659,7 @@ def cmd_comparaveis(a):
         gk = geo_chave(im["logradouro"], im["numero"], ck)
         if gk not in geo: pendentes.append(gk)
         r["geo"] = geo.get(gk)
-        for c in r.get("amostra") or []:
+        for c in (r.get("amostra") or []) + (r.get("vizinhos") or []):
             k = f"{ck}{c.pop('gk')}"
             if k not in geo: pendentes.append(k)
             c["geo"] = geo.get(k)
@@ -658,7 +673,7 @@ def cmd_comparaveis(a):
         print(f"{len(vistos)} endereços sem coordenadas", flush=True)
     chaves = ("disponivel", "motivo", "fonte", "base_ate", "calculado_em", "nivel", "n", "mediana_m2", "p25_m2", "p75_m2",
               "venda_base", "venda_pessimista", "venda_otimista", "area_ref", "area_usada", "area_estimada", "area_anuncio",
-              "endereco_busca", "correcao", "niveis", "amostra", "mesma_unidade", "geo")
+              "endereco_busca", "correcao", "niveis", "amostra", "vizinhos", "mesma_unidade", "geo")
     saida = {k: {c: v.get(c) for c in chaves} for k, v in saida.items()}
     json.dump(saida, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     ok = sum(1 for v in saida.values() if v.get("disponivel"))
