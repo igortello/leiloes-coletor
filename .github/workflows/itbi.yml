@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir -p base
           if git ls-remote --exit-code --heads origin itbi >/dev/null; then
-            git fetch --depth 1 origin itbi && git archive origin/itbi | tar -x -C base
+            git fetch --depth 1 origin itbi:refs/remotes/origin/itbi && git archive origin/itbi | tar -x -C base
           fi
           rm -f base/sonda_rj.json
           ls -la base
