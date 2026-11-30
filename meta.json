@@ -1,0 +1,30 @@
+{
+ "cidades": {
+  "sp": {
+   "fonte": "Prefeitura de São Paulo — Secretaria da Fazenda, guias de ITBI pagas",
+   "linhas": 389872,
+   "de": "2022-01",
+   "ate": "2026-11",
+   "atualizado_em": "2026-11-30T17:00:39+00:00",
+   "aptos": 293281
+  },
+  "bh": {
+   "fonte": "Prefeitura de Belo Horizonte — dados abertos, relatórios de ITBI (valor declarado quando publicado; senão a base de cálculo, que é o maior entre o declarado e a avaliação da prefeitura)",
+   "linhas": 398929,
+   "de": "2008-01",
+   "ate": "2026-09",
+   "atualizado_em": "2026-11-30T17:31:03+00:00",
+   "aptos": 344258
+  },
+  "rj": {
+   "fonte": "Prefeitura do Rio de Janeiro — Secretaria de Fazenda, transações de ITBI (planilhas enviadas pelo usuário)",
+   "linhas": 162282,
+   "de": "2023-01",
+   "ate": "2026-10",
+   "atualizado_em": "2026-11-30T17:50:03+00:00",
+   "aptos": 141449
+  }
+ },
+ "gerado_em": "2026-11-30T17:50:03+00:00",
+ "erros": {}
+}
