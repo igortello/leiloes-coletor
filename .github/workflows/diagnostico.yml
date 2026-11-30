@@ -8,7 +8,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+        os: [ubuntu-latest]
+        modo: [headless, xvfb]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -20,8 +21,10 @@ jobs:
         run: pip install playwright==1.47.0 && python -m playwright install --with-deps chromium
       - name: Testar
         env:
-          NOME: ${{ matrix.os }}
-        run: python coletor/diagnostico.py
+          NOME: ${{ matrix.os }}-${{ matrix.modo }}
+          XVFB: ${{ matrix.modo == 'xvfb' && '1' || '' }}
+        run: |
+          if [ "${{ matrix.modo }}" = xvfb ]; then xvfb-run -a python coletor/diagnostico.py; else python coletor/diagnostico.py; fi
       - name: Publicar no ramo "diagnostico"
         if: always()
         shell: bash
@@ -29,7 +32,7 @@ jobs:
           for i in 1 2 3 4 5; do
             rm -rf /tmp/d && git clone -q --depth 1 --branch diagnostico "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" /tmp/d 2>/dev/null || (mkdir -p /tmp/d && git -C /tmp/d init -q -b diagnostico)
             mkdir -p /tmp/d/${{ github.run_id }} && cp diag/*.json /tmp/d/${{ github.run_id }}/ 2>/dev/null || true
-            cd /tmp/d && git add -A && git -c user.name=coletor -c user.email=coletor@users.noreply.github.com commit -q -m "diag ${{ matrix.os }}" || exit 0
+            cd /tmp/d && git add -A && git -c user.name=coletor -c user.email=coletor@users.noreply.github.com commit -q -m "diag ${{ matrix.os }} ${{ matrix.modo }}" || exit 0
             git push -q "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:diagnostico && exit 0
             cd - >/dev/null; sleep $((RANDOM % 10 + 3))
           done
