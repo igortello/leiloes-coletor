@@ -1,0 +1,86 @@
+{
+ "nome": "ubuntu-latest-xvfb",
+ "inicio": "2026-11-30T13:39:46Z",
+ "variantes": [
+  {
+   "variante": "janela (xvfb)",
+   "testes": [
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10075,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:39:47 venda-imoveis.caixa.gov.br/ Your IP 52.151.198.250 Request ID bb98c07716f637bb5b60555b019aa2e1 Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10127,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:39:50 venda-imoveis.caixa.gov.br/sistema/download-lista.asp Your IP 52.151.198.250 Request ID 1f85dab083cd6ab2b613ac3ed3c58db0 Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "fetch CSV",
+     "erro": "TypeError: Failed to fetch"
+    },
+    {
+     "url": "detalhe",
+     "status": 403,
+     "tem_financiamento": false,
+     "titulo": "Azion - Default error page",
+     "bytes": 10175,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:39:52 venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=8787718474280 Your IP 52.151.198.250 Request ID 04c3c613d3d9c650ed01ba3cb86e248e Status Code 403 Edge Location IAD"
+    }
+   ],
+   "versao": "129.0.6668.29",
+   "headers_enviados": {
+    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.29 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"129\", \"Not=A?Brand\";v=\"8\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Windows\""
+   }
+  },
+  {
+   "variante": "janela (xvfb) UA padrão",
+   "testes": [
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10075,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:39:55 venda-imoveis.caixa.gov.br/ Your IP 52.151.198.250 Request ID 1a2e9ae0ec2f4474257e89f28ad44804 Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+     "status": 403,
+     "server": "nginx",
+     "titulo": "Azion - Default error page",
+     "bytes": 10127,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:39:57 venda-imoveis.caixa.gov.br/sistema/download-lista.asp Your IP 52.151.198.250 Request ID 75cae1e804f13be4b874b48698d4da75 Status Code 403 Edge Location IAD"
+    },
+    {
+     "url": "fetch CSV",
+     "erro": "TypeError: Failed to fetch"
+    },
+    {
+     "url": "detalhe",
+     "status": 403,
+     "tem_financiamento": false,
+     "titulo": "Azion - Default error page",
+     "bytes": 10175,
+     "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:39:59 venda-imoveis.caixa.gov.br/sistema/detalhe-imovel.asp?hdnimovel=8787718474280 Your IP 52.151.198.250 Request ID 0fbcde31a3e841b38b5756befdc2a36c Status Code 403 Edge Location IAD"
+    }
+   ],
+   "versao": "129.0.6668.29",
+   "headers_enviados": {
+    "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
+    "sec-ch-ua": "\"Chromium\";v=\"129\", \"Not=A?Brand\";v=\"8\"",
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": "\"Linux\""
+   }
+  }
+ ]
+}
