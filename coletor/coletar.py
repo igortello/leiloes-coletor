@@ -215,6 +215,27 @@ PARALELO = int(os.environ.get("PARALELO", "3"))
 FALHAS = []
 FONTES = {f.strip().lower() for f in os.environ.get("FONTES", "caixa").split(",") if f.strip()}
 FONTES_RES = {}
+# Modo listas: as listas da Caixa (CSV) foram baixadas pelo usuário e enviadas pelo portal.
+# LISTAS_DIR aponta para a pasta com Lista_imoveis_SP.csv e Lista_imoveis_RJ.csv; nada é aberto no site da Caixa.
+LISTAS_DIR = os.environ.get("LISTAS_DIR", "").strip()
+
+
+class SemNavegador:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *a):
+        return False
+
+
+def ler_lista_arquivo(uf):
+    caminho = os.path.join(LISTAS_DIR, f"Lista_imoveis_{uf}.csv")
+    with open(caminho, "rb") as f:
+        data = f.read()
+    DIAG["lista_" + uf] = {"arquivo": caminho, "bytes": len(data), "inicio": data[:200].decode("latin-1", "ignore")}
+    if b"Radware" in data[:3000] or b"<html" in data[:500].lower():
+        raise RuntimeError(f"o arquivo da lista de {uf} não é a lista da Caixa (parece uma página do site)")
+    return data
 
 
 def montar(l, det, hoje):
@@ -326,7 +347,7 @@ def ler_anuncio(html, hoje):
 
 def gravar(crit, hoje, cont, imoveis, parcial):
     res = {"diagnostico_falhas": FALHAS[:15], "gerado_em": datetime.now(timezone.utc).isoformat(), "hoje_brt": hoje.isoformat(), "criterios": crit,
-           "parcial": parcial, "contagens": cont, "fontes": {"lidas": sorted(FONTES), **FONTES_RES}, "imoveis": imoveis}
+           "parcial": parcial, "modo": "listas" if LISTAS_DIR else "site", "contagens": cont, "fontes": {"lidas": sorted(FONTES), **FONTES_RES}, "imoveis": imoveis}
     tmp = "saida/resultado.json.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False)
@@ -348,9 +369,9 @@ def main():
     imoveis = []
     cont["nao_lidos_por_tempo"] = 0
     if "caixa" in FONTES:
-        with Navegador() as nav:
+        with (SemNavegador() if LISTAS_DIR else Navegador()) as nav:
             for uf in ("SP", "RJ"):
-                linhas = ler_lista(nav.baixar_lista(uf))
+                linhas = ler_lista(ler_lista_arquivo(uf) if LISTAS_DIR else nav.baixar_lista(uf))
                 cont["na_lista"] += len(linhas)
                 for l in linhas:
                     if norm(l["cidade"]) not in cidades[uf]:
@@ -387,8 +408,17 @@ def main():
                 imoveis.append(montar(l, det, hoje))
             for l in reaproveitar:
                 guardar(l, {k: cache[l["numero"]].get(k) for k in CAMPOS_ANUNCIO})
+            if LISTAS_DIR:
+                # modo listas: sem navegador, os anúncios não são abertos; o imóvel vai só com os dados da lista
+                cont["nao_lidos_modo_listas"] = len(abrir)
+                for l in abrir:
+                    d = montar(l, None, hoje)
+                    if l.get("_so_2_leilao"):
+                        d["alertas"].append("Acima do teto na 1ª praça; o 2º leilão não foi conferido")
+                    imoveis.append(d)
+                abrir = []
             # páginas extras no mesmo contexto (cookies do anti-robô já resolvidos)
-            pages = [nav.page] + [nav.ctx.new_page() for _ in range(PARALELO - 1)]
+            pages = [nav.page] + [nav.ctx.new_page() for _ in range(PARALELO - 1)] if nav else []
             fila = list(abrir); pend = {}; falhou = []
             while fila or pend:
                 if time.time() - t0 > LIMITE_S:
@@ -443,7 +473,7 @@ def main():
                     imoveis.append(montar(l, None, hoje)); cont["falhas"] += 1
             cont["recuperados_2a_tentativa"] = recuperados
             # matrícula e edital (ramo `documentos`, acumulativo); falha aqui não derruba a coleta
-            if os.environ.get("DOCUMENTOS", "1") != "0":
+            if nav and os.environ.get("DOCUMENTOS", "1") != "0":
                 try:
                     import documentos
                     acervo = documentos.Acervo(os.environ.get("DOCS_DIR", "docs"))
