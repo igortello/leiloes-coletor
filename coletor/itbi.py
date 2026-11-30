@@ -508,7 +508,7 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
                          "m2": r["valor"] / r["area"] * f, "m2_bruto": r["valor"] / r["area"]})
         cand = _aparar(cand)
         if not cand:
-            res["niveis"][nivel] = {"n": 0}
+            res["niveis"][nivel] = {"n": 0, "mediana_m2": None, "p25_m2": None, "p75_m2": None, "janela_meses": janela, "tolerancia_area": tol}
             continue
         m2s = [c["m2"] for c in cand]
         st = {"n": len(cand), "mediana_m2": round(statistics.median(m2s)), "p25_m2": round(_quantil(m2s, .25)),
