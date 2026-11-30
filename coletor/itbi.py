@@ -201,11 +201,19 @@ CKAN_BH = "https://ckan.pbh.gov.br/api/3/action/package_show?id={id}"
 PACOTES_BH = ("itbi-relatorios", "relatorio-itbi")
 
 
-def _get(url, timeout=180):
-    import requests
-    r = requests.get(url, timeout=timeout, headers={"User-Agent": "leiloes-coletor (dados abertos ITBI)"})
-    r.raise_for_status()
-    return r
+def _get(url, timeout=180, tentativas=6):
+    """GET com novas tentativas: o CKAN da PBH devolve 502 com frequência."""
+    import requests, time
+    erro = None
+    for i in range(tentativas):
+        try:
+            r = requests.get(url, timeout=timeout, headers={"User-Agent": "leiloes-coletor (dados abertos ITBI)"})
+            r.raise_for_status()
+            return r
+        except Exception as e:  # noqa
+            erro = e
+            time.sleep(min(60, 5 * 2 ** i))
+    raise erro
 
 
 MESES_PT = {"JANEIRO": 1, "FEVEREIRO": 2, "MARCO": 3, "ABRIL": 4, "MAIO": 5, "JUNHO": 6, "JULHO": 7, "AGOSTO": 8,
@@ -596,6 +604,9 @@ FONTES_TXT = {"sp": "Prefeitura de São Paulo — Secretaria da Fazenda, guias d
 
 
 def _gravar_cidade(ck, linhas, saida, meta):
+    ant = (meta.get("cidades") or {}).get(ck) or {}
+    if ant.get("linhas") and len(linhas) < 0.7 * ant["linhas"] and ck != "rj":
+        raise RuntimeError(f"a nova base tem {len(linhas)} vendas, menos de 70% da anterior ({ant['linhas']}): fonte instável, base anterior mantida")
     for r in linhas:
         r.pop("fracao", None)
     linhas.sort(key=lambda r: r["data"])
