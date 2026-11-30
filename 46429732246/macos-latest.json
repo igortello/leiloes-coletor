@@ -1,0 +1,79 @@
+{
+ "nome": "macos-latest",
+ "inicio": "2026-11-30T13:34:37Z",
+ "testes": [
+  {
+   "teste": "http https://venda-imoveis.caixa.gov.br/",
+   "status": 200,
+   "tipo": "text/html; charset=UTF-8",
+   "server": "Apache",
+   "titulo": "Radware Bot Manager CAPTCHA",
+   "bytes": 18397,
+   "texto": "Radware Bot Manager CAPTCHA Caixa EconÃ´mica Federal Precisamos fazer uma verificaÃ§Ã£o de seguranÃ§a para sua conta Toque no quadro abaixo para poder verificar que vocÃª nÃ£o Ã© robÃ´. NÃÆO REMOVER VocÃª chegou a esta pÃ¡gina enquanto tentava acessar https://venda-imoveis.caixa.gov.br/ 13.105.117.165 November 30 2026, 13:34:38 UTC Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+   "bytes_total": 18397
+  },
+  {
+   "teste": "http https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+   "status": 200,
+   "tipo": "text/html; charset=UTF-8",
+   "server": "Apache",
+   "titulo": "Radware Bot Manager CAPTCHA",
+   "bytes": 18423,
+   "texto": "Radware Bot Manager CAPTCHA Caixa EconÃ´mica Federal Precisamos fazer uma verificaÃ§Ã£o de seguranÃ§a para sua conta Toque no quadro abaixo para poder verificar que vocÃª nÃ£o Ã© robÃ´. NÃÆO REMOVER VocÃª chegou a esta pÃ¡gina enquanto tentava acessar https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp 13.105.117.165 November 30 2026, 13:34:39 UTC Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+   "bytes_total": 18423
+  },
+  {
+   "teste": "http https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_SP.csv",
+   "status": 200,
+   "tipo": "text/html; charset=UTF-8",
+   "server": "Apache",
+   "titulo": "Radware Bot Manager CAPTCHA",
+   "bytes": 18426,
+   "texto": "Radware Bot Manager CAPTCHA Caixa EconÃ´mica Federal Precisamos fazer uma verificaÃ§Ã£o de seguranÃ§a para sua conta Toque no quadro abaixo para poder verificar que vocÃª nÃ£o Ã© robÃ´. NÃÆO REMOVER VocÃª chegou a esta pÃ¡gina enquanto tentava acessar https://venda-imoveis.caixa.gov.br/listaweb/Lista_imoveis_SP.csv 13.105.117.165 November 30 2026, 13:34:40 UTC Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+   "bytes_total": 18426
+  },
+  {
+   "teste": "chromium headless=True https://venda-imoveis.caixa.gov.br/",
+   "status": 403,
+   "server": "nginx",
+   "titulo": "Azion - Default error page",
+   "bytes": 10075,
+   "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:34:42 venda-imoveis.caixa.gov.br/ Your IP 13.105.117.164 Request ID 1a3af8d4371b7073f5aad485e2727e61 Status Code 403 Edge Location LAX"
+  },
+  {
+   "teste": "chromium headless=True https://venda-imoveis.caixa.gov.br/sistema/download-lista.asp",
+   "status": 403,
+   "server": "nginx",
+   "titulo": "Azion - Default error page",
+   "bytes": 10127,
+   "texto": "Azion - Default error page Forbidden Error Details 2026-11-30 13:34:47 venda-imoveis.caixa.gov.br/sistema/download-lista.asp Your IP 13.105.117.164 Request ID 9fda46f04d41df25b059818ebab55143 Status Code 403 Edge Location LAX"
+  },
+  {
+   "teste": "chromium headless=True fetch CSV",
+   "erro": "TypeError: Failed to fetch"
+  },
+  {
+   "teste": "chromium headless=True ctx.request CSV",
+   "status": 200,
+   "server": "Apache",
+   "bytes": 18426,
+   "inicio": "<head>\n  <title>Radware Bot Manager CAPTCHA</title><script type=\"text/javascript\">\n\twindow.SSJSInternal = 48397;\n\n\tvar __uzdbm_1 = \"6c9be908-68d1-4c81-adfc-ca6abf875b99\";\n\tvar __uzdbm_2 = \"MTVjZWNlMDQ"
+  },
+  {
+   "teste": "requestfailed headless=True",
+   "lista": []
+  }
+ ],
+ "ip": {
+  "ip": "13.105.117.165",
+  "city": "San Antonio",
+  "region": "Texas",
+  "country": "US",
+  "loc": "29.4241,-98.4936",
+  "org": "AS8075 Microsoft Corporation",
+  "postal": "78205",
+  "timezone": "America/Chicago",
+  "readme": "https://ipinfo.io/missingauth"
+ },
+ "fim": "2026-11-30T13:34:51Z"
+}
