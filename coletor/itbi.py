@@ -1,0 +1,602 @@
+"""Base de vendas registradas (ITBI) e comparáveis por imóvel — Portal de Leilões.
+
+Fontes (dados públicos das prefeituras, sem nome nem CPF das partes):
+  - São Paulo (capital): "Dados das Transações Imobiliárias com recolhimento de ITBI", Secretaria
+    Municipal da Fazenda (xlsx anual, uma aba por mês). Lido com a biblioteca dadosimob (MIT).
+  - Belo Horizonte: "ITBI Relatórios" / "Relatório ITBI", dados abertos da PBH (CKAN, CSV mensal).
+  - Rio de Janeiro (capital): planilhas de ITBI da Secretaria Municipal de Fazenda. O site bloqueia
+    download automático: o usuário baixa no navegador e envia pelo portal; aqui só lemos os arquivos.
+
+Uso:
+  python coletor/itbi.py construir --cidades sp,bh --saida base/ [--meses 36] [--rj-dir pasta_com_xlsx]
+  python coletor/itbi.py rj --entrada pasta_com_xlsx --saida base/
+  python coletor/itbi.py comparaveis --base base/ --imoveis imoveis.json --saida mercado.json
+
+A base fica em <saida>/<cidade>.csv.gz (uma linha por venda de imóvel inteiro, só compra e venda)
+e <saida>/meta.json. O formato das linhas é o mesmo para as três cidades (COLUNAS).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import gzip
+import io
+import json
+import math
+import os
+import re
+import statistics
+import sys
+import unicodedata
+from datetime import date, datetime, timezone
+
+COLUNAS = ["data", "logradouro", "numero", "complemento", "unidade", "bairro", "area", "valor",
+           "tipo", "ano_constr", "padrao", "matricula", "cartorio", "financiado"]
+CIDADES = {"sp": "SAO PAULO", "rj": "RIO DE JANEIRO", "bh": "BELO HORIZONTE"}
+UF_CIDADE = {("SP", "SAO PAULO"): "sp", ("RJ", "RIO DE JANEIRO"): "rj", ("MG", "BELO HORIZONTE"): "bh"}
+DIAG: dict = {}
+
+
+# ── texto ────────────────────────────────────────────────────────────────────
+
+def norm(s) -> str:
+    s = unicodedata.normalize("NFKD", str(s if s is not None else "")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Z0-9]+", " ", s.upper()).strip()
+
+
+TIPOS_LOGR = {"R", "RUA", "AV", "AVENIDA", "AL", "ALAMEDA", "TV", "TRAV", "TRAVESSA", "PC", "PCA", "PRACA", "PRC",
+              "EST", "ESTR", "ESTRADA", "ROD", "RODOVIA", "LGO", "LARGO", "VL", "VILA", "PQ", "PARQUE", "VD", "VIADUTO",
+              "PS", "PSG", "PASSAGEM", "BC", "BECO", "LD", "LADEIRA", "VIA", "PRAIA", "PR", "CAM", "CAMINHO", "SERV",
+              "SERVIDAO", "ACESSO", "AC", "PROL", "PROLONGAMENTO", "ESC", "ESCADARIA", "JD", "LOT", "CONJ", "QD"}
+TITULOS = {"DR": "DOUTOR", "DRA": "DOUTORA", "PROF": "PROFESSOR", "PROFA": "PROFESSORA", "ENG": "ENGENHEIRO",
+           "GAL": "GENERAL", "GEN": "GENERAL", "CEL": "CORONEL", "CAP": "CAPITAO", "TEN": "TENENTE", "MAL": "MARECHAL",
+           "ALM": "ALMIRANTE", "BRIG": "BRIGADEIRO", "STA": "SANTA", "STO": "SANTO", "S": "SAO", "N": "NOSSA",
+           "SRA": "SENHORA", "PE": "PADRE", "MONS": "MONSENHOR", "DES": "DESEMBARGADOR", "MIN": "MINISTRO",
+           "PRES": "PRESIDENTE", "SEN": "SENADOR", "DEP": "DEPUTADO", "VER": "VEREADOR", "CONS": "CONSELHEIRO",
+           "COMEND": "COMENDADOR", "MAJ": "MAJOR", "SGT": "SARGENTO", "VISC": "VISCONDE", "BR": "BARAO", "DQ": "DUQUE",
+           "ARQ": "ARQUITETO", "FR": "FREI", "D": "DOM", "JOSE": "JOSE"}
+PARTICULAS = {"DE", "DA", "DO", "DAS", "DOS", "E"}
+
+
+def norm_logr(s) -> str:
+    """Nome do logradouro comparável entre fontes: sem tipo (rua/av.), sem partículas, títulos por extenso."""
+    toks = norm(s).split()
+    while toks and toks[0] in TIPOS_LOGR and len(toks) > 1:
+        toks = toks[1:]
+    out = [TITULOS.get(t, t) for t in toks if t not in PARTICULAS]
+    return " ".join(out)
+
+
+def norm_unidade(s) -> str | None:
+    """Número da unidade (apto/sala) a partir do complemento: 'APTO 45 BL 2' -> '45|2'."""
+    n = norm(s)
+    if not n:
+        return None
+    m = re.search(r"\b(?:APTO?|APARTAMENTO|AP|UNIDADE|UN|UNID|CASA|SALA|CJ|CONJUNTO|LOJA)\s*([A-Z]?-?\d+[A-Z]?)\b", n)
+    if not m:
+        m = re.match(r"^(\d+[A-Z]?)\b", n)
+    if not m:
+        return None
+    b = re.search(r"\b(?:BLOCO|BLC|BL|TORRE|TR|T)\b\s*([0-9A-Z]{1,3})\b", n)
+    return m.group(1).replace("-", "").lstrip("0") + ("|" + b.group(1).lstrip("0") if b else "")
+
+
+def num_br(v):
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return None if (isinstance(v, float) and math.isnan(v)) else float(v)
+    t = str(v).strip().replace("R$", "").replace("%", "").replace(" ", "").replace("\xa0", "")
+    if not t or t in {"-", "--"}:
+        return None
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    elif t.count(".") > 1:
+        t = t.replace(".", "")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def data_iso(v) -> str | None:
+    if v is None or v == "":
+        return None
+    if hasattr(v, "strftime"):
+        try:
+            return v.strftime("%Y-%m-%d")
+        except ValueError:
+            return None
+    t = str(v).strip()
+    for cand in (t, t[:19], t[:10], t[:7]):
+        for fmt in ("%d/%m/%Y", "%Y-%m-%d", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%d-%m-%Y",
+                    "%m/%Y", "%Y-%m", "%Y%m%d"):
+            try:
+                return datetime.strptime(cand, fmt).strftime("%Y-%m-%d")
+            except ValueError:
+                continue
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", t)
+    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}" if m else None
+
+
+def separar_endereco(s):
+    """'RUA X, 123 - APTO 4' / 'R X N 123 AP 4' -> (logradouro, numero, complemento)."""
+    t = str(s or "").strip()
+    m = re.match(r"^(.*?)[,\s]+(?:N[º°O.]?\s*|NUMERO\s+|NO\s+)?(\d{1,6})\b[\s,\-]*(.*)$", t, re.I)
+    if not m or not m.group(1).strip():
+        return t, None, None
+    return m.group(1).strip(" ,-"), m.group(2), m.group(3).strip(" ,-") or None
+
+
+def escrever(linhas, caminho):
+    with gzip.open(caminho, "wt", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLUNAS, extrasaction="ignore")
+        w.writeheader()
+        for r in linhas:
+            w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in COLUNAS})
+
+
+def ler_base(caminho):
+    with gzip.open(caminho, "rt", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            for k in ("area", "valor", "financiado"):
+                r[k] = float(r[k]) if r.get(k) else None
+            yield r
+
+
+# ── São Paulo ────────────────────────────────────────────────────────────────
+
+def construir_sp(meses: int):
+    from dadosimob.itbi import sp  # noqa: import tardio (só no Action)
+    import pandas as pd
+    arquivos = sp.list_files()
+    anos = sorted({f.year for f in arquivos})
+    hoje = date.today()
+    ini = date(hoje.year - (meses // 12) - 1, 1, 1)
+    usar = [a for a in anos if a >= ini.year]
+    DIAG["sp"] = {"anos_publicados": anos, "anos_lidos": usar, "arquivos": {f.year: f.url for f in arquivos if f.year in usar}}
+    linhas, cont = [], {}
+    for ano in usar:
+        df = sp.read(ano)
+        cont[ano] = {"linhas": int(len(df))}
+        if ano == usar[-1]:
+            DIAG["sp"]["colunas"] = list(map(str, df.columns))
+            DIAG["sp"]["naturezas"] = {str(k): int(v) for k, v in df["natureza_transacao"].value_counts().head(25).items()}
+            DIAG["sp"]["usos"] = {str(k): int(v) for k, v in df["descricao_uso"].value_counts().head(25).items()}
+            DIAG["sp"]["financiamentos"] = {str(k): int(v) for k, v in df["tipo_financiamento"].value_counts().head(10).items()}
+            DIAG["sp"]["meses_ref"] = sorted({str(x)[:7] for x in df["mes_referencia"].dropna().unique()})
+        nat = df["natureza_transacao"].map(norm)
+        df = df[nat.str.contains("COMPRA E VENDA", na=False) & ~nat.str.contains("CESSAO|PERMUTA", na=False)]
+        prop = df.get("proporcao_transmitida")
+        if prop is not None:
+            df = df[prop.isna() | (prop >= 99.99)]
+        df = df[df["tipo_imovel"].isin(["apartamento", "casa"])]
+        df = df[(df["valor_transacao"] >= 30000) & (df["area_construida_m2"] > 10)]
+        cont[ano]["vendas"] = int(len(df))
+        for r in df.itertuples(index=False):
+            d = r.data_transacao if pd.notna(r.data_transacao) else r.mes_referencia
+            if pd.isna(d) or d.date() < ini:
+                continue
+            linhas.append({
+                "data": d.strftime("%Y-%m-%d"), "logradouro": norm_logr(r.logradouro), "numero": str(r.numero or "").lstrip("0") or None,
+                "complemento": (str(r.complemento).strip() if isinstance(r.complemento, str) else None),
+                "unidade": norm_unidade(r.complemento), "bairro": norm(r.bairro), "area": round(float(r.area_construida_m2), 2),
+                "valor": round(float(r.valor_transacao), 2), "tipo": r.tipo_imovel,
+                "ano_constr": (str(r.acc_iptu) if isinstance(r.acc_iptu, str) else None),
+                "padrao": (str(r.descricao_padrao).strip() if isinstance(r.descricao_padrao, str) else None),
+                "matricula": (str(r.matricula).lstrip("0") if isinstance(r.matricula, str) else None),
+                "cartorio": (str(r.cartorio) if isinstance(r.cartorio, str) else None),
+                "financiado": float(r.valor_financiado) if pd.notna(r.valor_financiado) else None})
+    DIAG["sp"]["por_ano"] = cont
+    return linhas
+
+
+# ── Belo Horizonte ───────────────────────────────────────────────────────────
+
+CKAN_BH = "https://ckan.pbh.gov.br/api/3/action/package_show?id={id}"
+PACOTES_BH = ("itbi-relatorios", "relatorio-itbi")
+
+
+def _get(url, timeout=180):
+    import requests
+    r = requests.get(url, timeout=timeout, headers={"User-Agent": "leiloes-coletor (dados abertos ITBI)"})
+    r.raise_for_status()
+    return r
+
+
+MESES_PT = {"JANEIRO": 1, "FEVEREIRO": 2, "MARCO": 3, "ABRIL": 4, "MAIO": 5, "JUNHO": 6, "JULHO": 7, "AGOSTO": 8,
+            "SETEMBRO": 9, "OUTUBRO": 10, "NOVEMBRO": 11, "DEZEMBRO": 12}
+
+
+def _periodo_recurso(nome, url):
+    """Ano-mês de um recurso mensal da PBH (pelo nome '2026 - Janeiro' ou pela URL '..._202601.csv')."""
+    n = norm(nome)
+    m = re.search(r"\b(20\d{2})\b.*?\b(" + "|".join(MESES_PT) + r")\b", n) or re.search(r"\b(" + "|".join(MESES_PT) + r")\b.*?\b(20\d{2})\b", n)
+    if m:
+        a, b = m.group(1), m.group(2)
+        ano, mes = (int(a), MESES_PT[b]) if a.isdigit() else (int(b), MESES_PT[a])
+        return ano, mes
+    m = re.search(r"(20\d{2})(\d{2})\.csv", url or "")
+    if m and 1 <= int(m.group(2)) <= 12:
+        return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def _ler_csv_bytes(b):
+    for enc in ("utf-8-sig", "latin-1"):
+        try:
+            txt = b.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    amostra = txt[:5000]
+    sep = max([";", ",", "\t", "|"], key=amostra.count)
+    return list(csv.DictReader(io.StringIO(txt), delimiter=sep))
+
+
+def _campo(row, *prefixos):
+    for k in row:
+        nk = norm(k)
+        for p in prefixos:
+            if nk == p or nk.startswith(p + " ") or nk.startswith(p):
+                return row[k]
+    return None
+
+
+def construir_bh(meses: int):
+    hoje = date.today()
+    ini_ord = (hoje.year * 12 + hoje.month) - meses - 2
+    recursos, consolidados = [], []
+    for pid in PACOTES_BH:
+        try:
+            res = _get(CKAN_BH.format(id=pid)).json()["result"]["resources"]
+        except Exception as e:  # noqa
+            DIAG.setdefault("bh", {}).setdefault("erros", []).append(f"{pid}: {e}"[:300])
+            continue
+        for r in res:
+            url = r.get("url") or ""
+            if not url.lower().endswith(".csv"):
+                continue
+            p = _periodo_recurso(r.get("name"), url)
+            if p:
+                recursos.append((p, r.get("name"), url))
+            else:
+                consolidados.append((r.get("name"), url, r.get("last_modified") or r.get("created")))
+    DIAG.setdefault("bh", {})["recursos_mensais"] = len(recursos)
+    DIAG["bh"]["consolidados"] = [c[0] for c in consolidados]
+    recentes = sorted({p: (p, n, u) for p, n, u in recursos if p[0] * 12 + p[1] >= ini_ord}.values())
+    DIAG["bh"]["lidos"] = [f"{p[0]}-{p[1]:02d}" for p, _, _ in recentes]
+    linhas, cont = [], {"lidas": 0, "aptos_casas": 0}
+    for (ano, mes), nome, url in recentes:
+        try:
+            rows = _ler_csv_bytes(_get(url).content)
+        except Exception as e:  # noqa
+            DIAG["bh"].setdefault("erros", []).append(f"{nome}: {e}"[:300])
+            continue
+        if rows and "colunas" not in DIAG["bh"]:
+            DIAG["bh"]["colunas"] = list(rows[0].keys())
+            DIAG["bh"]["amostra"] = rows[:3]
+        cont["lidas"] += len(rows)
+        for row in rows:
+            ocup = norm(_campo(row, "DESCRICAO TIPO OCUPACAO", "DESCRI"))
+            tipo = "apartamento" if "APART" in ocup else "casa" if ("CASA" in ocup or "RESID" in ocup) else None
+            DIAG["bh"].setdefault("ocupacoes", {}).setdefault(ocup[:40], 0)
+            DIAG["bh"]["ocupacoes"][ocup[:40]] += 1
+            if not tipo:
+                continue
+            fr = num_br(_campo(row, "FRACAO IDEAL ADQUIRIDA"))
+            area = num_br(_campo(row, "AREA CONSTRUIDA ADQUIRIDA"))
+            valor = num_br(_campo(row, "VALOR DECLARADO")) or num_br(_campo(row, "VALOR BASE CALCULO"))
+            if not area or area < 10 or not valor or valor < 30000:
+                continue
+            end = _campo(row, "ENDERECO COMPLETO", "ENDERECO") or ""
+            logr, numero, compl = separar_endereco(end)
+            d = data_iso(_campo(row, "DATA QUITACAO", "DATA INCLUSAO")) or f"{ano}-{mes:02d}-01"
+            linhas.append({"data": d, "logradouro": norm_logr(logr), "numero": (numero or "").lstrip("0") or None,
+                           "complemento": compl, "unidade": norm_unidade(compl), "bairro": norm(_campo(row, "BAIRRO")),
+                           "area": round(area, 2), "valor": round(valor, 2), "tipo": tipo,
+                           "ano_constr": _campo(row, "ANO DE CONSTRUCAO"), "padrao": _campo(row, "PADRAO ACABAMENTO"),
+                           "fracao": fr})
+            cont["aptos_casas"] += 1
+    DIAG["bh"]["contagens"] = cont
+    fr = [r["fracao"] for r in linhas if r.get("fracao") is not None]
+    DIAG["bh"]["fracao_amostra"] = sorted(set(fr))[:10] + sorted(set(fr))[-10:]
+    return linhas
+
+
+# ── Rio de Janeiro (arquivos enviados pelo usuário) ──────────────────────────
+
+def construir_rj(pasta: str, meses: int):
+    """Lê as planilhas de ITBI do Rio (xlsx/csv) baixadas no navegador. Cabeçalhos por aproximação."""
+    import pandas as pd
+    hoje = date.today()
+    ini = date(hoje.year - (meses // 12) - 1, 1, 1)
+    linhas, info = [], {}
+    for nome in sorted(os.listdir(pasta)):
+        cam = os.path.join(pasta, nome)
+        if nome.lower().endswith((".xlsx", ".xls")):
+            folhas = pd.read_excel(cam, sheet_name=None, header=None, dtype=object)
+        elif nome.lower().endswith(".csv"):
+            folhas = {"csv": pd.DataFrame(_ler_csv_bytes(open(cam, "rb").read()))}
+            folhas["csv"] = pd.concat([pd.DataFrame([folhas["csv"].columns]), folhas["csv"].T.reset_index(drop=True).T], ignore_index=True) if len(folhas["csv"]) else folhas["csv"]
+        else:
+            continue
+        for aba, raw in folhas.items():
+            cab_i = None
+            for i in range(min(20, len(raw))):
+                cels = [norm(x) for x in raw.iloc[i].tolist()]
+                if any("LOGRADOURO" in c or c == "RUA" for c in cels) and any("VALOR" in c for c in cels):
+                    cab_i = i; break
+            if cab_i is None:
+                info[f"{nome}:{aba}"] = "sem cabeçalho reconhecível"
+                continue
+            cab = [norm(x) for x in raw.iloc[cab_i].tolist()]
+
+            def col(*pats, evitar=()):
+                for j, c in enumerate(cab):
+                    if any(p in c for p in pats) and not any(e in c for e in evitar):
+                        return j
+                return None
+            j = {"ano": col("ANO", evitar=("CONSTR",)), "mes": col("MES"), "data": col("DATA"),
+                 "bairro": col("BAIRRO"), "logr": col("LOGRADOURO", "RUA"), "num": col("NUMERO", "NUM"),
+                 "compl": col("COMPLEMENTO", "COMPL"), "tipol": col("TIPOLOGIA", "TIPO"), "uso": col("USO", "UTILIZA"),
+                 "parte": col("PARTE", "PERCENT", "PROPORC", "TRANSFERID"), "valor": col("VALOR DECLARADO", "VALOR TRANS", "VALOR", evitar=("M2", "M 2", "METRO")),
+                 "area": col("AREA"), "natureza": col("NATUREZA")}
+            info[f"{nome}:{aba}"] = {"cabecalho": [str(x) for x in raw.iloc[cab_i].tolist()], "colunas_usadas": {k: (cab[v] if v is not None else None) for k, v in j.items()}, "linhas": int(len(raw) - cab_i - 1)}
+            g = lambda row, k: (row[j[k]] if j[k] is not None and j[k] < len(row) else None)
+            n_ok = 0
+            for row in raw.iloc[cab_i + 1:].itertuples(index=False):
+                row = list(row)
+                valor, area = num_br(g(row, "valor")), num_br(g(row, "area"))
+                if not valor or valor < 30000 or not area or area < 10:
+                    continue
+                parte = num_br(g(row, "parte"))
+                if parte is not None and parte < (99.99 if parte > 1.0001 else 0.9999):
+                    continue
+                nat = norm(g(row, "natureza"))
+                if nat and "COMPRA" not in nat:
+                    continue
+                tip = norm(g(row, "tipol")) + " " + norm(g(row, "uso"))
+                tipo = "apartamento" if "APART" in tip else "casa" if "CASA" in tip else None
+                if not tipo or ("NAO RESID" in tip):
+                    continue
+                d = data_iso(g(row, "data"))
+                if not d:
+                    a, m = num_br(g(row, "ano")), g(row, "mes")
+                    mm = num_br(m) or MESES_PT.get(norm(m)) or next((v for k, v in MESES_PT.items() if norm(m).startswith(k[:3])), None)
+                    if not a or not mm:
+                        continue
+                    d = f"{int(a)}-{int(mm):02d}-01"
+                if d < ini.isoformat():
+                    continue
+                compl = g(row, "compl")
+                compl = str(compl).strip() if compl is not None and str(compl).strip() not in ("", "nan", "None") else None
+                numero = g(row, "num")
+                numero = str(int(numero)) if isinstance(numero, (int, float)) and not (isinstance(numero, float) and math.isnan(numero)) else (norm(numero).lstrip("0") or None)
+                linhas.append({"data": d, "logradouro": norm_logr(g(row, "logr")), "numero": numero, "complemento": compl,
+                               "unidade": norm_unidade(compl), "bairro": norm(g(row, "bairro")), "area": round(area, 2),
+                               "valor": round(valor, 2), "tipo": tipo})
+                n_ok += 1
+            info[f"{nome}:{aba}"]["vendas"] = n_ok
+    DIAG["rj"] = {"arquivos": info, "vendas": len(linhas)}
+    return linhas
+
+
+# ── comparáveis ──────────────────────────────────────────────────────────────
+
+def _mes(d):
+    return int(d[:4]) * 12 + int(d[5:7]) - 1
+
+
+def _quantil(xs, q):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    k = (len(xs) - 1) * q
+    f, c = math.floor(k), math.ceil(k)
+    return xs[f] if f == c else xs[f] + (xs[c] - xs[f]) * (k - f)
+
+
+def indice_temporal(linhas, tipo="apartamento"):
+    """Índice mensal da cidade: mediana móvel de 6 meses do R$/m² de apartamentos, normalizada no último mês."""
+    por = {}
+    for r in linhas:
+        if r["tipo"] == tipo and r["area"] and r["valor"]:
+            por.setdefault(_mes(r["data"]), []).append(r["valor"] / r["area"])
+    if not por:
+        return {}, None
+    ult = max(m for m, v in por.items() if len(v) >= 30) if any(len(v) >= 30 for v in por.values()) else max(por)
+    med = {}
+    for m in range(min(por), ult + 1):
+        jan = [x for k in range(m - 5, m + 1) for x in por.get(k, [])]
+        if len(jan) >= 30:
+            med[m] = statistics.median(jan)
+    if not med or ult not in med:
+        return {}, ult
+    return {m: med[ult] / v for m, v in med.items()}, ult
+
+
+def _aparar(vals):
+    """Tira valores fora de [Q1 − 1,5·IQR; Q3 + 1,5·IQR]."""
+    if len(vals) < 5:
+        return vals
+    q1, q3 = _quantil([v["m2"] for v in vals], .25), _quantil([v["m2"] for v in vals], .75)
+    iqr = q3 - q1
+    return [v for v in vals if q1 - 1.5 * iqr <= v["m2"] <= q3 + 1.5 * iqr]
+
+
+NIVEIS = (  # nível, mínimo de vendas, janela em meses, tolerância de área
+    ("predio", 3, 36, 0.35),
+    ("rua", 6, 24, 0.30),
+    ("bairro", 12, 18, 0.25),
+)
+
+
+def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
+    """imovel: {id, cidade_chave, logradouro, numero, unidade, bairro, area, tipo, matricula}."""
+    area_ref = imovel["area"]
+    if not area_ref:
+        return {"disponivel": False, "motivo": "imóvel sem área no anúncio"}
+    tipo = imovel.get("tipo") or "apartamento"
+    logr, num, bairro = imovel["logradouro"], imovel.get("numero"), imovel.get("bairro")
+    res = {"disponivel": False, "area_ref": area_ref, "niveis": {}}
+    escolhido = None
+    for nivel, minimo, janela, tol in NIVEIS:
+        lim = (ult or 0) - janela
+        cand = []
+        for r in base:
+            if r["tipo"] != tipo or _mes(r["data"]) < lim:
+                continue
+            if nivel == "predio" and not (num and r["logradouro"] == logr and r["numero"] == num):
+                continue
+            if nivel == "rua" and not (r["logradouro"] == logr and (not bairro or not r["bairro"] or r["bairro"] == bairro or not num)):
+                continue
+            if nivel == "bairro" and not (bairro and r["bairro"] == bairro):
+                continue
+            if abs(r["area"] - area_ref) > tol * area_ref:
+                continue
+            f = indice.get(_mes(r["data"]), 1.0)
+            cand.append({"data": r["data"][:7], "end": f"{r['logradouro'].title()}, {r['numero'] or 's/n'}",
+                         "compl": r.get("complemento") or None, "area": r["area"], "valor": r["valor"],
+                         "m2": r["valor"] / r["area"] * f, "m2_bruto": r["valor"] / r["area"]})
+        cand = _aparar(cand)
+        if not cand:
+            res["niveis"][nivel] = {"n": 0}
+            continue
+        m2s = [c["m2"] for c in cand]
+        st = {"n": len(cand), "mediana_m2": round(statistics.median(m2s)), "p25_m2": round(_quantil(m2s, .25)),
+              "p75_m2": round(_quantil(m2s, .75)), "janela_meses": janela, "tolerancia_area": tol}
+        res["niveis"][nivel] = st
+        if escolhido is None and len(cand) >= minimo:
+            escolhido = nivel
+            cand.sort(key=lambda c: c["data"], reverse=True)
+            res["amostra"] = [{k: (round(v) if k in ("valor", "m2") else v) for k, v in c.items() if k != "m2_bruto"} for c in cand[:12]]
+    # a mesma unidade (venda anterior do próprio imóvel)
+    un = imovel.get("unidade")
+    mesma = []
+    for r in base:
+        if num and r["logradouro"] == logr and r["numero"] == num and un and r.get("unidade") == un:
+            mesma.append(r)
+        elif imovel.get("matricula") and r.get("matricula") and r["matricula"] == imovel["matricula"] and (not imovel.get("cartorio") or not r.get("cartorio") or r["cartorio"].lstrip("0") == imovel["cartorio"].lstrip("0")):
+            mesma.append(r)
+    if mesma:
+        res["mesma_unidade"] = [{"data": r["data"][:7], "area": r["area"], "valor": round(r["valor"]),
+                                 "valor_corrigido": round(r["valor"] * indice.get(_mes(r["data"]), 1.0))} for r in sorted(mesma, key=lambda r: r["data"])][-3:]
+    if escolhido:
+        st = res["niveis"][escolhido]
+        res.update({"disponivel": True, "nivel": escolhido, "n": st["n"], "mediana_m2": st["mediana_m2"],
+                    "p25_m2": st["p25_m2"], "p75_m2": st["p75_m2"],
+                    "venda_base": round(st["mediana_m2"] * area_ref, -3), "venda_pessimista": round(st["p25_m2"] * area_ref, -3),
+                    "venda_otimista": round(st["p75_m2"] * area_ref, -3)})
+    else:
+        res["motivo"] = "poucas vendas comparáveis registradas (prédio < 3, rua < 6, bairro < 12)"
+    return res
+
+
+def preparar_imovel(d):
+    """Campos do imóvel do portal (dados) -> chave de comparação."""
+    uf, cid = (d.get("uf") or "").upper(), norm(d.get("cidade"))
+    chave = UF_CIDADE.get((uf, cid))
+    end = d.get("endereco") or ""
+    logr, numero, compl = separar_endereco(end)
+    area = d.get("area_total") if chave == "sp" and d.get("area_total") else (d.get("area_privativa") or d.get("area_total"))
+    return {"cidade_chave": chave, "logradouro": norm_logr(logr), "numero": (numero or "").lstrip("0") or None,
+            "unidade": norm_unidade(compl or end), "bairro": norm(d.get("bairro")), "area": area,
+            "area_usada": "total" if chave == "sp" and d.get("area_total") else "privativa",
+            "tipo": "casa" if norm(d.get("tipo")).startswith("CASA") else "apartamento",
+            "matricula": re.sub(r"\D", "", str(d.get("matricula") or "")).lstrip("0") or None,
+            "cartorio": re.sub(r"\D", "", str(d.get("oficio") or "")) or None}
+
+
+def cmd_comparaveis(a):
+    meta = json.load(open(os.path.join(a.base, "meta.json"), encoding="utf-8"))
+    entrada = json.load(open(a.imoveis, encoding="utf-8"))
+    imoveis = entrada.get("imoveis", entrada) if isinstance(entrada, dict) else entrada
+    bases, saida = {}, {}
+    agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for it in imoveis:
+        d = it.get("dados", it)
+        iid = str(it.get("id") or d.get("numero_bem"))
+        im = preparar_imovel(d)
+        ck = im["cidade_chave"]
+        cam = os.path.join(a.base, f"{ck}.csv.gz") if ck else None
+        if not ck or not os.path.exists(cam):
+            saida[iid] = {"disponivel": False, "fonte": None, "calculado_em": agora,
+                          "motivo": "cidade sem base pública de vendas (ITBI)" if not ck else f"base de {CIDADES[ck].title()} ainda não carregada"}
+            continue
+        if ck not in bases:
+            linhas = list(ler_base(cam))
+            idx, ult = indice_temporal(linhas)
+            bases[ck] = (linhas, idx, ult)
+        linhas, idx, ult = bases[ck]
+        r = comparaveis_imovel(im, linhas, idx, ult)
+        mc = meta.get("cidades", {}).get(ck, {})
+        r.update({"fonte": mc.get("fonte"), "base_ate": mc.get("ate"), "calculado_em": agora,
+                  "area_usada": im["area_usada"], "endereco_busca": f"{im['logradouro'].title()}, {im['numero'] or 's/n'} — {im['bairro'].title()}",
+                  "correcao": "R$/m² corrigido pela mediana móvel de 6 meses da cidade (apartamentos) até " + (f"{ult // 12}-{ult % 12 + 1:02d}" if ult else "?")})
+        saida[iid] = r
+    json.dump(saida, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    ok = sum(1 for v in saida.values() if v.get("disponivel"))
+    print(f"{len(saida)} imóveis; {ok} com comparáveis ITBI", flush=True)
+
+
+FONTES_TXT = {"sp": "Prefeitura de São Paulo — Secretaria da Fazenda, guias de ITBI pagas",
+              "bh": "Prefeitura de Belo Horizonte — dados abertos, relatórios de ITBI",
+              "rj": "Prefeitura do Rio de Janeiro — Secretaria de Fazenda, transações de ITBI (planilhas enviadas pelo usuário)"}
+
+
+def _gravar_cidade(ck, linhas, saida, meta):
+    for r in linhas:
+        r.pop("fracao", None)
+    linhas.sort(key=lambda r: r["data"])
+    escrever(linhas, os.path.join(saida, f"{ck}.csv.gz"))
+    meta.setdefault("cidades", {})[ck] = {"fonte": FONTES_TXT[ck], "linhas": len(linhas),
+                                          "de": linhas[0]["data"][:7] if linhas else None, "ate": linhas[-1]["data"][:7] if linhas else None,
+                                          "atualizado_em": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                          "aptos": sum(1 for r in linhas if r["tipo"] == "apartamento")}
+
+
+def cmd_construir(a):
+    os.makedirs(a.saida, exist_ok=True)
+    mp = os.path.join(a.saida, "meta.json")
+    meta = json.load(open(mp, encoding="utf-8")) if os.path.exists(mp) else {}
+    erros = {}
+    for ck in [c.strip() for c in a.cidades.split(",") if c.strip()]:
+        try:
+            linhas = construir_sp(a.meses) if ck == "sp" else construir_bh(a.meses) if ck == "bh" else construir_rj(a.rj_dir, a.meses)
+            if not linhas:
+                raise RuntimeError("nenhuma venda lida")
+            _gravar_cidade(ck, linhas, a.saida, meta)
+            print(ck, meta["cidades"][ck], flush=True)
+        except Exception as e:  # noqa: uma cidade não derruba as outras
+            import traceback
+            erros[ck] = str(e)[:500]
+            DIAG.setdefault(ck, {})["traceback"] = traceback.format_exc()[-3000:]
+            print("falhou", ck, e, flush=True)
+    meta["gerado_em"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    meta["erros"] = erros
+    json.dump(meta, open(mp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    json.dump(DIAG, open(os.path.join(a.saida, "diag.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
+    if erros and len(erros) == len(a.cidades.split(",")):
+        sys.exit("nenhuma cidade construída: " + json.dumps(erros, ensure_ascii=False))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    s = p.add_subparsers(dest="cmd", required=True)
+    c = s.add_parser("construir"); c.add_argument("--cidades", default="sp,bh"); c.add_argument("--saida", default="base")
+    c.add_argument("--meses", type=int, default=36); c.add_argument("--rj-dir", default=None)
+    r = s.add_parser("rj"); r.add_argument("--entrada", required=True); r.add_argument("--saida", default="base"); r.add_argument("--meses", type=int, default=36)
+    k = s.add_parser("comparaveis"); k.add_argument("--base", default="base"); k.add_argument("--imoveis", required=True); k.add_argument("--saida", default="mercado.json")
+    a = p.parse_args()
+    if a.cmd == "construir":
+        cmd_construir(a)
+    elif a.cmd == "rj":
+        a.cidades, a.rj_dir = "rj", a.entrada
+        cmd_construir(a)
+    else:
+        cmd_comparaveis(a)
+
+
+if __name__ == "__main__":
+    main()
