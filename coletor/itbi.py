@@ -31,7 +31,7 @@ import unicodedata
 from datetime import date, datetime, timezone
 
 COLUNAS = ["data", "logradouro", "numero", "complemento", "unidade", "bairro", "area", "valor",
-           "tipo", "ano_constr", "padrao", "matricula", "cartorio", "financiado"]
+           "tipo", "ano_constr", "padrao", "matricula", "cartorio", "financiado", "vvr"]
 CIDADES = {"sp": "SAO PAULO", "rj": "RIO DE JANEIRO", "bh": "BELO HORIZONTE"}
 UF_CIDADE = {("SP", "SAO PAULO"): "sp", ("RJ", "RIO DE JANEIRO"): "rj", ("MG", "BELO HORIZONTE"): "bh"}
 DIAG: dict = {}
@@ -140,8 +140,10 @@ def escrever(linhas, caminho):
 def ler_base(caminho):
     with gzip.open(caminho, "rt", encoding="utf-8") as f:
         for r in csv.DictReader(f):
-            for k in ("area", "valor", "financiado"):
+            for k in ("area", "valor", "financiado", "vvr"):
                 r[k] = float(r[k]) if r.get(k) else None
+            if r.get("cartorio"):
+                r["cartorio"] = re.sub(r"\D", "", r["cartorio"]).lstrip("0") or None
             yield r
 
 
@@ -186,8 +188,9 @@ def construir_sp(meses: int):
                 "ano_constr": (str(r.acc_iptu) if isinstance(r.acc_iptu, str) else None),
                 "padrao": (str(r.descricao_padrao).strip() if isinstance(r.descricao_padrao, str) else None),
                 "matricula": (str(r.matricula).lstrip("0") if isinstance(r.matricula, str) else None),
-                "cartorio": (str(r.cartorio) if isinstance(r.cartorio, str) else None),
-                "financiado": float(r.valor_financiado) if pd.notna(r.valor_financiado) else None})
+                "cartorio": (re.sub(r"\D", "", str(r.cartorio)).lstrip("0") or None) if isinstance(r.cartorio, str) else None,
+                "financiado": float(r.valor_financiado) if pd.notna(r.valor_financiado) else None,
+                "vvr": round(float(r.valor_venal_referencia), 2) if pd.notna(r.valor_venal_referencia) else None})
     DIAG["sp"]["por_ano"] = cont
     return linhas
 
@@ -443,6 +446,14 @@ def _aparar(vals):
     return [v for v in vals if q1 - 1.5 * iqr <= v["m2"] <= q3 + 1.5 * iqr]
 
 
+# Área do ITBI × área do anúncio da Caixa. Em SP a área do ITBI é a área construída do IPTU, que inclui a fração
+# das áreas comuns e da garagem: bate com a "área total" da Caixa (conferido em 30/11/2026: 92,89 → 93; 99,83 → 100;
+# 72,98 → 73). Quando o anúncio só traz a área privativa, a área do IPTU fica ~1,6–2,4× maior (mediana ~1,8).
+FATOR_PRIVATIVA = {"sp": 1.8}
+# Vendas muito abaixo do valor venal de referência da prefeitura (SP) costumam ser leilões, vendas da Caixa ou
+# transações entre partes relacionadas: ficam fora dos comparáveis.
+VVR_MIN = 0.55
+
 NIVEIS = (  # nível, mínimo de vendas, janela em meses, tolerância de área
     ("predio", 3, 36, 0.35),
     ("rua", 6, 24, 0.30),
@@ -452,12 +463,21 @@ NIVEIS = (  # nível, mínimo de vendas, janela em meses, tolerância de área
 
 def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
     """imovel: {id, cidade_chave, logradouro, numero, unidade, bairro, area, tipo, matricula}."""
+    tipo = imovel.get("tipo") or "apartamento"
+    logr, num, bairro = imovel["logradouro"], imovel.get("numero"), imovel.get("bairro")
+    # a mesma unidade (venda anterior do próprio imóvel): dá também a área exata na base da prefeitura
+    un, mesma = imovel.get("unidade"), []
+    for r in base:
+        if num and un and r["logradouro"] == logr and r["numero"] == num and r.get("unidade") == un:
+            mesma.append(r)
+        elif imovel.get("matricula") and imovel.get("cartorio") and r.get("matricula") == imovel["matricula"] and (r.get("cartorio") or "") == imovel["cartorio"]:
+            mesma.append(r)
+    if mesma and imovel.get("area_estimada"):
+        imovel = {**imovel, "area": mesma[-1]["area"], "area_estimada": False, "area_usada": "área da própria unidade no ITBI"}
     area_ref = imovel["area"]
     if not area_ref:
         return {"disponivel": False, "motivo": "imóvel sem área no anúncio"}
-    tipo = imovel.get("tipo") or "apartamento"
-    logr, num, bairro = imovel["logradouro"], imovel.get("numero"), imovel.get("bairro")
-    res = {"disponivel": False, "area_ref": area_ref, "niveis": {}}
+    res = {"disponivel": False, "area_ref": area_ref, "area_usada": imovel.get("area_usada"), "area_estimada": bool(imovel.get("area_estimada")), "niveis": {}}
     escolhido = None
     for nivel, minimo, janela, tol in NIVEIS:
         lim = (ult or 0) - janela
@@ -471,7 +491,9 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
                 continue
             if nivel == "bairro" and not (bairro and r["bairro"] == bairro):
                 continue
-            if abs(r["area"] - area_ref) > tol * area_ref:
+            if abs(r["area"] - area_ref) > (tol + (0.10 if imovel.get("area_estimada") else 0)) * area_ref:
+                continue
+            if r.get("vvr") and r["valor"] < VVR_MIN * r["vvr"]:
                 continue
             f = indice.get(_mes(r["data"]), 1.0)
             cand.append({"data": r["data"][:7], "end": f"{r['logradouro'].title()}, {r['numero'] or 's/n'}",
@@ -489,16 +511,8 @@ def comparaveis_imovel(imovel, base, indice, ult, area_fator=1.0):
             escolhido = nivel
             cand.sort(key=lambda c: c["data"], reverse=True)
             res["amostra"] = [{k: (round(v) if k in ("valor", "m2") else v) for k, v in c.items() if k != "m2_bruto"} for c in cand[:12]]
-    # a mesma unidade (venda anterior do próprio imóvel)
-    un = imovel.get("unidade")
-    mesma = []
-    for r in base:
-        if num and r["logradouro"] == logr and r["numero"] == num and un and r.get("unidade") == un:
-            mesma.append(r)
-        elif imovel.get("matricula") and r.get("matricula") and r["matricula"] == imovel["matricula"] and (not imovel.get("cartorio") or not r.get("cartorio") or r["cartorio"].lstrip("0") == imovel["cartorio"].lstrip("0")):
-            mesma.append(r)
     if mesma:
-        res["mesma_unidade"] = [{"data": r["data"][:7], "area": r["area"], "valor": round(r["valor"]),
+        res["mesma_unidade"] = [{"data": r["data"][:7], "area": r["area"], "valor": round(r["valor"]), "compl": r.get("complemento"),
                                  "valor_corrigido": round(r["valor"] * indice.get(_mes(r["data"]), 1.0))} for r in sorted(mesma, key=lambda r: r["data"])][-3:]
     if escolhido:
         st = res["niveis"][escolhido]
@@ -517,13 +531,20 @@ def preparar_imovel(d):
     chave = UF_CIDADE.get((uf, cid))
     end = d.get("endereco") or ""
     logr, numero, compl = separar_endereco(end)
-    area = d.get("area_total") if chave == "sp" and d.get("area_total") else (d.get("area_privativa") or d.get("area_total"))
+    ap, at = d.get("area_privativa") or None, d.get("area_total") or None
+    if ap and ap < 10: ap = None   # anúncios com 0,01 m²
+    if at and ap and at < ap: at = None
+    f = FATOR_PRIVATIVA.get(chave)
+    if f:   # SP: a área do ITBI é a do IPTU (≈ área total)
+        area, usada, estimada = (at, "total", False) if at else ((round(ap * f, 1), f"privativa × {f} (estimada)", True) if ap else (None, None, False))
+    else:
+        area, usada, estimada = (ap, "privativa", False) if ap else ((at, "total", False) if at else (None, None, False))
     return {"cidade_chave": chave, "logradouro": norm_logr(logr), "numero": (numero or "").lstrip("0") or None,
             "unidade": norm_unidade(compl or end), "bairro": norm(d.get("bairro")), "area": area,
-            "area_usada": "total" if chave == "sp" and d.get("area_total") else "privativa",
+            "area_usada": usada, "area_estimada": estimada, "area_anuncio": ap or at,
             "tipo": "casa" if norm(d.get("tipo")).startswith("CASA") else "apartamento",
             "matricula": re.sub(r"\D", "", str(d.get("matricula") or "")).lstrip("0") or None,
-            "cartorio": re.sub(r"\D", "", str(d.get("oficio") or "")) or None}
+            "cartorio": re.sub(r"\D", "", str(d.get("oficio") or "")).lstrip("0") or None}
 
 
 def cmd_comparaveis(a):
@@ -550,7 +571,7 @@ def cmd_comparaveis(a):
         r = comparaveis_imovel(im, linhas, idx, ult)
         mc = meta.get("cidades", {}).get(ck, {})
         r.update({"fonte": mc.get("fonte"), "base_ate": mc.get("ate"), "calculado_em": agora,
-                  "area_usada": im["area_usada"], "endereco_busca": f"{im['logradouro'].title()}, {im['numero'] or 's/n'} — {im['bairro'].title()}",
+                  "area_anuncio": im.get("area_anuncio"), "endereco_busca": f"{im['logradouro'].title()}, {im['numero'] or 's/n'} — {im['bairro'].title()}",
                   "correcao": "R$/m² corrigido pela mediana móvel de 6 meses da cidade (apartamentos) até " + (f"{ult // 12}-{ult % 12 + 1:02d}" if ult else "?")})
         saida[iid] = r
     json.dump(saida, open(a.saida, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
