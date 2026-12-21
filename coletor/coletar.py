@@ -218,6 +218,13 @@ FONTES_RES = {}
 # Modo listas: as listas da Caixa (CSV) foram baixadas pelo usuário e enviadas pelo portal.
 # LISTAS_DIR aponta para a pasta com Lista_imoveis_<UF>.csv (SP, RJ e, se houver cidades de MG nos critérios, MG); nada é aberto no site da Caixa.
 LISTAS_DIR = os.environ.get("LISTAS_DIR", "").strip()
+# Coleta pelo computador do usuário (desde 21/12/2026): o navegador embutido do app Claude baixa as listas (já filtradas:
+# cidades dos critérios, financiamento diferente de "Não") e o texto dos anúncios a abrir. Os arquivos chegam aqui por:
+#   LISTAS_DIR/meta.json  -> {"<UF>": {"linhas": total da lista original, "sem_financiamento": candidatos sem financiamento}}
+#   ANUNCIOS_JSON         -> {"<numero>": {"texto": innerText do anúncio, "links": ["/editais/..."]} ou {"indisponivel": true}}
+#   SO_LISTAR_ABRIR       -> grava a lista dos anúncios a abrir (números) nesse arquivo e encerra, sem gravar resultado
+ANUNCIOS_JSON = os.environ.get("ANUNCIOS_JSON", "").strip()
+SO_LISTAR_ABRIR = os.environ.get("SO_LISTAR_ABRIR", "").strip()
 
 
 class SemNavegador:
@@ -350,9 +357,24 @@ def ler_anuncio(html, hoje):
     return det
 
 
+def det_de_texto(a, hoje):
+    """Mesmo resultado de ler_anuncio, a partir do texto e dos links que o navegador do usuário devolveu."""
+    if a.get("indisponivel"):
+        raise Indisponivel("imóvel não está mais disponível para venda")
+    t = a.get("texto") or ""
+    if re.search(r"mais dispon[íi]vel para venda", t, re.I):
+        raise Indisponivel("imóvel não está mais disponível para venda")
+    det = detalhe_campos(t, hoje)
+    import documentos
+    det.update(documentos.links_documentos(" ".join("'%s'" % x for x in (a.get("links") or []))), _links_lidos=True)
+    if not det["financiamento"] and not det["regra_condominio"] and not det["financiamento_texto"]:
+        raise RuntimeError("anúncio vazio: ..." + t[-500:].replace("\n", " | "))
+    return det
+
+
 def gravar(crit, hoje, cont, imoveis, parcial):
     res = {"diagnostico_falhas": FALHAS[:15], "gerado_em": datetime.now(timezone.utc).isoformat(), "hoje_brt": hoje.isoformat(), "criterios": crit,
-           "parcial": parcial, "modo": "listas" if LISTAS_DIR else "site", "contagens": cont, "fontes": {"lidas": sorted(FONTES), **FONTES_RES}, "imoveis": imoveis}
+           "parcial": parcial, "modo": ("pc" if ANUNCIOS_JSON else "listas") if LISTAS_DIR else "site", "contagens": cont, "fontes": {"lidas": sorted(FONTES), **FONTES_RES}, "imoveis": imoveis}
     tmp = "saida/resultado.json.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False)
@@ -400,12 +422,21 @@ def main():
                     if so_apto and not norm(l["descricao"]).startswith("APARTAMENTO"):
                         continue
                     candidatos.append(l)
+            meta_listas = os.path.join(LISTAS_DIR, "meta.json") if LISTAS_DIR else ""
+            if meta_listas and os.path.exists(meta_listas):
+                # listas filtradas no navegador do usuário: contagens da lista original
+                ml = json.load(open(meta_listas, encoding="utf-8"))
+                for uf, m in ml.items():
+                    if uf in cont["na_lista_por_uf"]:
+                        cont["na_lista"] += m.get("linhas", 0) - cont["na_lista_por_uf"][uf]
+                        cont["na_lista_por_uf"][uf] = m.get("linhas", 0)
+                cont["sem_financiamento_filtrados_no_pc"] = sum(m.get("sem_financiamento", 0) for m in ml.values())
             cont["candidatos"] = len(candidatos)
             sem_fin = [l for l in candidatos if norm(l.get("fin_lista")).startswith("NAO")]
             com_fin = [l for l in candidatos if not norm(l.get("fin_lista")).startswith("NAO")]
             reaproveitar = [l for l in com_fin if l["numero"] in cache and cache[l["numero"]].get("_assinatura") == assinatura(l)]
             abrir = [l for l in com_fin if l not in reaproveitar]
-            cont["sem_financiamento_lista"] = len(sem_fin)
+            cont["sem_financiamento_lista"] = len(sem_fin) + cont.get("sem_financiamento_filtrados_no_pc", 0)
             cont["reaproveitados"] = len(reaproveitar)
             print(f"{cont['na_lista']} na lista; {len(candidatos)} candidatos; {len(reaproveitar)} reaproveitados; {len(abrir)} anúncios a abrir", flush=True)
             imoveis = [montar(l, None, hoje) for l in sem_fin]
@@ -418,6 +449,24 @@ def main():
                 imoveis.append(montar(l, det, hoje))
             for l in reaproveitar:
                 guardar(l, {k: cache[l["numero"]].get(k) for k in CAMPOS_ANUNCIO})
+            if SO_LISTAR_ABRIR:
+                json.dump([l["numero"] for l in abrir], open(SO_LISTAR_ABRIR, "w"))
+                print(f"{len(abrir)} anúncios a abrir gravados em {SO_LISTAR_ABRIR}", flush=True)
+                return
+            if LISTAS_DIR and ANUNCIOS_JSON:
+                anuncios = json.load(open(ANUNCIOS_JSON, encoding="utf-8"))
+                resto = []
+                for l in abrir:
+                    a = anuncios.get(l["numero"])
+                    if a is None:
+                        resto.append(l); continue
+                    try:
+                        guardar(l, det_de_texto(a, hoje)); cont["anuncios_ok"] += 1
+                    except Indisponivel:
+                        cont["indisponiveis"] = cont.get("indisponiveis", 0) + 1
+                    except Exception as e:  # noqa
+                        FALHAS.append({"numero": l["numero"], "erro": str(e)[:700]}); resto.append(l); cont["falhas"] += 1
+                abrir = resto
             if LISTAS_DIR:
                 # modo listas: sem navegador, os anúncios não são abertos; o imóvel vai só com os dados da lista
                 cont["nao_lidos_modo_listas"] = len(abrir)
